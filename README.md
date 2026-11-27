@@ -71,7 +71,21 @@ The best way to configure the service is through environment variables. Here are
 * `media__importExtensions` (dictionary) - a dictionary of file extensions and `order`, `mime`, and `ext`. The `order` is used to sort the dictionary so that using the mine for a file can be used to find a corresponding file extension (since it is possible to find multiple file extensions). The `mime` is the corresponding mime type for the file extension. The `ext` is the normalized file extension (i.e. `wave` is normalized to `wav`).
 * `media__importDirectory` (string) - a directory where files can be dumped so that they can be imported into the `media__mediaDirectory`.
 
+# Features
+
+## Cast, director, genre, producer, and writer management
+
+Media can be tagged with cast members, directors, genres, producers, and writers.
+
+* **Editing tags** - the media editor (`/edit/:id`, also used when importing a file) has a *People* section with lists for cast, directors, genres, producers, and writers. Each entry is a typeahead input that suggests names already in the library, so the same person or genre is reused across media. Changes are saved to the DB and written back to the media's NFO file.
+* **Name rules** - names must be letters/numbers separated by single spaces and be at most 50 characters. Invalid names are rejected with HTTP `417`.
+* **Browsing** - the navigation bar has a page for each tag type (`/meta/cast`, `/meta/directors`, `/meta/genres`, `/meta/producers`, `/meta/writers`; grouped in a dropdown on mobile). Each page shows every distinct name as a card with its thumbnail. Clicking a card opens a search filtered to that tag.
+* **Thumbnails** - each card has an upload button to set or replace the tag's image. The image is stored as `<Name>.jpg` in the matching `media__*Directory` (see [Config](#config)), and those files can also be placed there directly.
+* **API** - `tagType` is `cast`, `director`, `genre`, `producer`, or `writer` (the plural form works too):
+  * `GET /api/media/{tagType}` - list every distinct name for the tag type.
+  * `GET /api/media/{tagType}/{name}/thumbnail` - get the tag's thumbnail (supports `If-Modified-Since`).
+  * `POST /api/media/{tagType}/{name}/thumbnail` - upload a thumbnail (`multipart/form-data`, field `thumbnail`).
+
 # TODO - Features
 
-* Cast, director, genre, producer, and writer management.
 * M3u playlist support.
