@@ -15,7 +15,8 @@
           #videoPlayer
           class="video-player"
           controls
-          muted
+          [muted]="true"
+          [volume]="0"
           preload="metadata">
           Your browser does not support the video tag.
         </video>
