@@ -36,11 +36,11 @@
         (timeupdate)="onMediaTimeUpdate($event)"
         (volumechange)="onVolumeChange($event)"
         [poster]="state!.mediaData!.thumbnailUrl"
+        [src]="mediaSourceUrl"
         #videoElement
         autoplay
         class="video-element"
         controls>
-        <source [src]="mediaSourceUrl" [type]="state!.mediaData!.mime">
         Your browser does not support the video tag.
       </video>
     }
@@ -54,11 +54,11 @@
         (timeupdate)="onMediaTimeUpdate($event)"
         (volumechange)="onVolumeChange($event)"
         [ngStyle]="{'backgroundImage':'url(' + state!.mediaData!.thumbnailUrl + ')'}"
+        [src]="mediaSourceUrl"
         #audioElement
         autoplay
         class="audio-element"
         controls>
-        <source [src]="mediaSourceUrl" [type]="state!.mediaData!.mime">
         Your browser does not support the audio element.
       </audio>
     }
