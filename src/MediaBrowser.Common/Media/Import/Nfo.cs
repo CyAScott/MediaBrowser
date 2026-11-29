@@ -10,7 +10,7 @@ public class Nfo(MediaConfig mediaConfig)
         var template = reader.ReadToEnd();
 
         var handlebars = Handlebars.Create();
-        handlebars.Configuration.UseJson();
+        handlebars.Configuration.FormatterProviders.Add(new RawJsonFormatter());
         _template = handlebars.Compile(template);
     }
     static readonly HandlebarsTemplate<object, string> _template;
@@ -21,7 +21,7 @@ public class Nfo(MediaConfig mediaConfig)
 
         using var document = JsonDocument.Parse(json);
 
-        var contents = _template(document);
+        var contents = _template(ToTemplateModel(document.RootElement));
 
         if (File.Exists(fileLocation))
         {
@@ -29,6 +29,47 @@ public class Nfo(MediaConfig mediaConfig)
         }
 
         await File.WriteAllTextAsync(fileLocation, contents);
+    }
+
+    /// <summary>
+    /// Converts a <see cref="JsonElement"/> into plain dictionaries/lists/strings so the
+    /// Handlebars template binds to the JSON (camelCase) property names. Objects and arrays
+    /// render as their raw JSON when output directly (e.g. <c>{{ffprobe}}</c>).
+    /// </summary>
+    static object? ToTemplateModel(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Object => new JsonObjectModel(element),
+        JsonValueKind.Array => new JsonArrayModel(element),
+        JsonValueKind.String => element.GetString(),
+        JsonValueKind.Number => element.GetRawText(),
+        JsonValueKind.True => "true",
+        JsonValueKind.False => "false",
+        _ => null,
+    };
+
+    /// <summary>Writes <see cref="JsonObjectModel"/>/<see cref="JsonArrayModel"/> values as their raw JSON.</summary>
+    sealed class RawJsonFormatter : IFormatterProvider, IFormatter
+    {
+        public bool TryCreateFormatter(Type type, out IFormatter formatter)
+        {
+            formatter = this;
+            return type == typeof(JsonObjectModel) || type == typeof(JsonArrayModel);
+        }
+
+        public void Format<T>(T value, in EncodedTextWriter writer) => writer.Write(value?.ToString());
+    }
+
+    class JsonObjectModel(JsonElement element)
+        : Dictionary<string, object?>(element.EnumerateObject().Select(p => KeyValuePair.Create(p.Name, ToTemplateModel(p.Value))))
+    {
+        readonly string _raw = element.GetRawText();
+        public override string ToString() => _raw;
+    }
+
+    class JsonArrayModel(JsonElement element) : List<object?>(element.EnumerateArray().Select(ToTemplateModel))
+    {
+        readonly string _raw = element.GetRawText();
+        public override string ToString() => _raw;
     }
 
     public MediaEntity Read(string rawXml)

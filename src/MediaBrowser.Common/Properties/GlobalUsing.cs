@@ -18,7 +18,7 @@ global using System.Xml;
 global using Ardalis.GuardClauses;
 global using Generator.Equals;
 global using HandlebarsDotNet;
-global using HandlebarsDotNet.Extension.Json;
+global using HandlebarsDotNet.IO;
 global using MediaBrowser.Media;
 global using MediaBrowser.Media.Cast;
 global using MediaBrowser.Media.Directors;

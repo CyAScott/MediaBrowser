@@ -23,7 +23,7 @@ public class DbTests
         appliedContext.ShouldNotBeEmpty("The migrations should be applied successfully on boot, indicating that the backend can connect to the database and update the schema as needed.");
         db.Database.ProviderName.ShouldBe(dbType switch
         {
-            DbType.MySql => "Pomelo.EntityFrameworkCore.MySql",
+            DbType.MySql => "Microting.EntityFrameworkCore.MySql",
             DbType.Postgres => "Npgsql.EntityFrameworkCore.PostgreSQL",
             DbType.SqlServer => "Microsoft.EntityFrameworkCore.SqlServer",
             _ => "Microsoft.EntityFrameworkCore.Sqlite"
