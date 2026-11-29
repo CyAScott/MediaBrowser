@@ -27,9 +27,9 @@ public class Ffmpeg(ILogger<Ffmpeg> log, MediaConfig mediaConfig)
             {
                 var moovAtEnd = await IsMoovAtEnd(path, cancellationToken);
 
-                if (moovAtEnd == false)
+                if (moovAtEnd == true)
                 {
-                    throw new ArgumentException($"The format {response.Format?.FormatName} is not supported by iOS devices because the moov atom is at the beginning of the file. Please remux with -movflags +faststart.");
+                    throw new ArgumentException($"The format {response.Format?.FormatName} is not supported by iOS devices because the moov atom is at the end of the file. Please remux with -movflags +faststart.");
                 }
             }
 

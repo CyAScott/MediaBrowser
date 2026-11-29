@@ -84,22 +84,27 @@ public class FfmpegUnitTests
         return new Ffmpeg(NullLogger<Ffmpeg>.Instance, new(config));
     }
 
-    [Test(Description = "GetMediaInfo fails if the moov atom is at the start of the file (fast start)")]
+    [Test(Description = "GetMediaInfo fails if the moov atom is at the end of the file and accepts fast start files")]
     public async Task GetMediaInfoFailsIfMoovPositionIsInvalid()
     {
         var directory = TestDirectory();
         var original = Path.Combine(directory, "video.mp4");
+        var moovAtEnd = Path.Combine(directory, "video-moov-at-end.mp4");
         var fastStart = Path.Combine(directory, "video-faststart.mp4");
         await Files.Mp4(original);
+        await Remux(original, moovAtEnd);
         await Remux(original, fastStart, "-movflags", "+faststart");
+
+        (await Ffmpeg.IsMoovAtEnd(moovAtEnd)).ShouldBe(true, "ffmpeg writes moov after mdat by default");
+        (await Ffmpeg.IsMoovAtEnd(fastStart)).ShouldBe(false, "+faststart moves moov before mdat");
 
         var sut = CreateSut();
 
-        var originalInfo = await sut.GetMediaInfo(original);
-        originalInfo.ShouldNotBeNull("ffprobe should read the test video");
+        var moovAtEndInfo = await sut.GetMediaInfo(moovAtEnd);
+        moovAtEndInfo.ShouldBeNull("iOS cannot stream a file with moov after mdat");
 
         var fastStartInfo = await sut.GetMediaInfo(fastStart);
-        fastStartInfo.ShouldBeNull("+faststart moves moov before mdat");
+        fastStartInfo.ShouldNotBeNull("a fast start file is playable on iOS");
     }
 
     [Test(Description = "GetMediaInfo accepts a video with 2 streams and rejects a video with more than 2 streams")]
