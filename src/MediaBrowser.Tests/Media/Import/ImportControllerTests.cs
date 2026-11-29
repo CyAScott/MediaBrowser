@@ -186,6 +186,48 @@ public class ImportControllerTests
             response.Content.ShouldBe(expected);
         }
 
+        await ImportExistingMediaFileTest();
+        async Task ImportExistingMediaFileTest()
+        {
+            var config = factory.Services.GetRequiredService<MediaConfig>();
+            int mediaCount;
+            string importedFilePath;
+            using (var scope = factory.Services.CreateScope())
+            {
+                await using var db = scope.ServiceProvider.GetRequiredService<MediaDbContext>();
+                mediaCount = await db.Media.CountAsync();
+                var imported = await db.Media.FirstAsync();
+                importedFilePath = config.MediaFileLocation(imported);
+            }
+
+            var duplicatePath = Path.Combine(factory.ImportDirectory, "duplicate.mp4");
+            File.Copy(importedFilePath, duplicatePath);
+
+            using var response = await importClient.Import("duplicate.mp4", new()
+            {
+                Title = "duplicate",
+                OriginalTitle = "duplicate",
+                Description = "duplicate",
+                Cast = [],
+                Directors = [],
+                Genres = [],
+                Producers = [],
+                Writers = []
+            });
+            response.StatusCode.ShouldBe(HttpStatusCode.Conflict,
+                "A media file with the same hash already exists, so it should return 409 Conflict.");
+
+            File.Exists(duplicatePath).ShouldBeTrue("The import file should not be moved when the import is rejected.");
+            using (var scope = factory.Services.CreateScope())
+            {
+                await using var db = scope.ServiceProvider.GetRequiredService<MediaDbContext>();
+                (await db.Media.CountAsync()).ShouldBe(mediaCount,
+                    "No media should be added to the database when the media file already exists.");
+            }
+
+            File.Delete(duplicatePath);
+        }
+
         var mediaConfig = factory.Services.GetRequiredService<MediaConfig>();
         await AddFileTests(mediaConfig, importClient);
     }

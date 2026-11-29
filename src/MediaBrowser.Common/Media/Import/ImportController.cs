@@ -116,6 +116,13 @@ public class ImportController(Ffmpeg ffmpeg, MediaConfig mediaConfig, MediaDbCon
             producers,
             writers,
             thumbnail: request.Thumbnail);
+
+        var newFilePath = mediaConfig.MediaFileLocation(media);
+        if (System.IO.File.Exists(newFilePath))
+        {
+            return StatusCode(StatusCodes.Status409Conflict);
+        }
+
         await context.Media.AddAsync(media);
 
         await nfo.Save(media, mediaConfig.MediaFileLocation(media, ".nfo"));
@@ -135,8 +142,6 @@ public class ImportController(Ffmpeg ffmpeg, MediaConfig mediaConfig, MediaDbCon
         }
 
         await context.SaveChangesAsync();
-
-        var newFilePath = mediaConfig.MediaFileLocation(media);
 
         System.IO.File.Move(file.Path, newFilePath);
 

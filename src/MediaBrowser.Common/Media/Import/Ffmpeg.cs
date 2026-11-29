@@ -23,6 +23,16 @@ public class Ffmpeg(ILogger<Ffmpeg> log, MediaConfig mediaConfig)
 
             var response = JsonSerializer.Deserialize<FfprobeResponse>(json)!;
 
+            if (IsIsoBmff(response.Format?.FormatName))
+            {
+                var moovAtEnd = await IsMoovAtEnd(path, cancellationToken);
+
+                if (moovAtEnd == false)
+                {
+                    throw new ArgumentException($"The format {response.Format?.FormatName} is not supported by iOS devices because the moov atom is at the beginning of the file. Please remux with -movflags +faststart.");
+                }
+            }
+
             var mime = response.Format?.FormatName
                 ?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Where(it => mediaConfig.ImportExtensions.ContainsKey(it))
@@ -37,6 +47,11 @@ public class Ffmpeg(ILogger<Ffmpeg> log, MediaConfig mediaConfig)
                 mime = imageMime;
             }
 
+            if (mime?.StartsWith("video/") == true && response.Streams?.Count > 2)
+            {
+                throw new ArgumentException("The video file contains more than 2 streams, which is not supported. Please remux the file to remove extra streams.");
+            }
+
             return (response, mime ?? throw new ArgumentException("Unable to determine mime type"));
         }
         catch (Exception error)
@@ -45,6 +60,75 @@ public class Ffmpeg(ILogger<Ffmpeg> log, MediaConfig mediaConfig)
             return null;
         }
     }
+    static bool IsIsoBmff(string? formatName) =>
+        formatName?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Any(it => it is "mov" or "mp4") == true;
+
+    /// <summary>
+    /// Walks the top-level atoms of an MP4/MOV file and reports whether <c>moov</c> comes after <c>mdat</c>.
+    /// Only atom headers are read; the media data is skipped by seeking.
+    /// iOS devices will not play MP4 files with <c>moov</c> after <c>mdat</c> unless the file is remuxed with <c>-movflags +faststart</c>.
+    /// </summary>
+    /// <returns><c>true</c> if moov is after mdat, <c>false</c> if before (fast start), <c>null</c> if unknown.</returns>
+    public async static Task<bool?> IsMoovAtEnd(string path, CancellationToken cancellationToken = default)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.Asynchronous);
+        return await IsMoovAtEnd(stream, cancellationToken);
+    }
+
+    /// <inheritdoc cref="IsMoovAtEnd(string, CancellationToken)"/>
+    public async static Task<bool?> IsMoovAtEnd(System.IO.Stream stream, CancellationToken cancellationToken = default)
+    {
+        var header = new byte[16];
+        var length = stream.Length;
+        var position = 0L;
+        var seenMdat = false;
+
+        while (position + 8 <= length)
+        {
+            stream.Position = position;
+            await stream.ReadExactlyAsync(header.AsMemory(0, 8), cancellationToken);
+
+            long size = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(header);
+            var type = Encoding.ASCII.GetString(header, 4, 4);
+
+            if (size == 1)
+            {
+                // 64-bit "largesize" follows the type
+                if (position + 16 > length)
+                {
+                    break;
+                }
+                await stream.ReadExactlyAsync(header.AsMemory(8, 8), cancellationToken);
+                size = (long)System.Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(header.AsSpan(8));
+            }
+            else if (size == 0)
+            {
+                // Atom extends to the end of the file
+                size = length - position;
+            }
+
+            switch (type)
+            {
+                case "moov":
+                    return seenMdat;
+                case "mdat":
+                    seenMdat = true;
+                    break;
+            }
+
+            if (size < 8)
+            {
+                // Corrupt atom header – cannot continue walking
+                break;
+            }
+
+            position += size;
+        }
+
+        return null;
+    }
+
     static readonly Dictionary<string, string> _imageCodecs = new(StringComparer.OrdinalIgnoreCase)
     {
         ["png"] = "image/png",
