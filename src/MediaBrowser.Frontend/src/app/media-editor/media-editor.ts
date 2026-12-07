@@ -1,10 +1,18 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, inject, OnInit, ViewChild } from '@angular/core';
+import { ChangeDetectorRef, Component, computed, DestroyRef, inject, OnInit, signal, ViewChild } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Navigation, Router } from '@angular/router';
 import { Location } from '@angular/common';
-import { AddChapterRequest, MediaReadModel, MediaService, UpdateMediaRequest } from '../services';
-import { firstValueFrom } from 'rxjs';
+import {
+  AddChapterRequest,
+  MediaReadModel,
+  MediaService,
+  ReencodeStatus,
+  ToastService,
+  UpdateMediaRequest
+} from '../services';
+import { exhaustMap, firstValueFrom, Subscription, takeWhile, timer } from 'rxjs';
 import { ImportService } from '../services/import.service';
 import { SpinnerComponent } from '../spinner/spinner';
 import { TitleSectionComponent, TitleData } from './title-section/title-section.component';
@@ -38,12 +46,18 @@ export enum MediaEditorMode {
   styleUrl: './media-editor.css'
 })
 export class MediaEditorComponent implements OnInit {
+  /** How often the status of a running re-encode is polled. */
+  static readonly REENCODE_POLL_INTERVAL_MS = 2000;
+
   private cdr = inject(ChangeDetectorRef);
+  private destroyRef = inject(DestroyRef);
   private importService = inject(ImportService);
   private location = inject(Location);
   private mediaService = inject(MediaService);
   private navigation: Navigation | null = null;
   private route = inject(ActivatedRoute);
+  private toastService = inject(ToastService);
+  private reencodeSubscription?: Subscription;
 
   constructor(private router: Router) {
     this.navigation = this.router.currentNavigation();
@@ -54,6 +68,16 @@ export class MediaEditorComponent implements OnInit {
   }
   get readWriteInProgress(): boolean {
     return this.isCreatingThumbnail || this.isDeleting || this.isLoading || this.isSaving;
+  }
+  /** Disables the header actions, including while a re-encode runs in the background. */
+  get controlsDisabled(): boolean {
+    return this.readWriteInProgress || this.isReencoding();
+  }
+  /** Only a video that is not a chapter can be re-encoded (chapters share their parent's file). */
+  get canReencode(): boolean {
+    return this.mode === MediaEditorMode.Edit
+      && !!this.mediaData?.mime.startsWith('video/')
+      && !this.mediaData.parentId;
   }
   get canConfirmDelete(): boolean {
     return this.deleteConfirmationTitle === this.mediaData?.title;
@@ -80,6 +104,13 @@ export class MediaEditorComponent implements OnInit {
   mediaData?: MediaReadModel;
   mediaId?: string;
   mode: MediaEditorMode = MediaEditorMode.Edit;
+  isReencodeModalOpen = signal(false);
+  reencodeStatus = signal<ReencodeStatus | null>(null);
+  isReencoding = computed(() => this.reencodeStatus()?.state === 'Running');
+  reencodeProgressText = computed(() => {
+    const progress = this.reencodeStatus()?.progress;
+    return typeof progress === 'number' ? `${Math.floor(progress * 100)}%` : '';
+  });
   deleteConfirmationTitle: string = '';
   thumbnail?: ThumbnailData;
 
@@ -270,6 +301,88 @@ export class MediaEditorComponent implements OnInit {
       console.error('Error deleting media:', error);
     } finally {
       this.isDeleting = false;
+      this.cdr.detectChanges();
+    }
+  }
+  openReencodeModal(): void {
+    this.isReencodeModalOpen.set(true);
+  }
+  closeReencodeModal(): void {
+    this.isReencodeModalOpen.set(false);
+  }
+  onReencodeModalBackdropClick(event: Event): void {
+    if (event.target === event.currentTarget) {
+      this.closeReencodeModal();
+    }
+  }
+  /**
+   * Starts the re-encode (the API returns the running one if it was already started, e.g. before a page reload)
+   * and polls its status until it finishes.
+   */
+  async confirmReencode(): Promise<void> {
+    if (!this.mediaId || !this.canReencode) {
+      return;
+    }
+
+    this.closeReencodeModal();
+
+    try {
+      const status = await firstValueFrom(this.mediaService.reencode(this.mediaId));
+      this.reencodeStatus.set(status);
+
+      if (status.state === 'Running') {
+        this.pollReencode(status.mediaId);
+      } else {
+        await this.onReencodeFinished(status);
+      }
+    } catch (error) {
+      console.error('Error starting re-encode:', error);
+    }
+  }
+  private pollReencode(mediaId: string): void {
+    this.reencodeSubscription?.unsubscribe();
+    this.reencodeSubscription = timer(MediaEditorComponent.REENCODE_POLL_INTERVAL_MS, MediaEditorComponent.REENCODE_POLL_INTERVAL_MS)
+      .pipe(
+        exhaustMap(() => this.mediaService.getReencodeStatus(mediaId)),
+        takeWhile(status => status.state === 'Running', true),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe({
+        next: status => {
+          this.reencodeStatus.set(status);
+          if (status.state !== 'Running') {
+            void this.onReencodeFinished(status);
+          }
+        },
+        error: error => {
+          // ApiService already showed the error
+          console.error('Error polling re-encode status:', error);
+          this.reencodeStatus.set(null);
+        }
+      });
+  }
+  private async onReencodeFinished(status: ReencodeStatus): Promise<void> {
+    if (status.state === 'Failed' || !status.newMediaId) {
+      this.toastService.showError(status.error ?? 'The re-encode failed.');
+      return;
+    }
+
+    // The re-encoded file replaced the media with a new record, so switch the editor to it
+    SearchComponent.clearCachedResults();
+    this.toastService.showSuccess('The media was re-encoded.');
+
+    try {
+      this.isLoading = true;
+      const media = await firstValueFrom(this.mediaService.get(status.newMediaId));
+      this.mediaId = media.id;
+      this.mediaData = media;
+      this.setEditableData();
+      this.setThumbnail();
+      await this.router.navigate(['/edit', media.id], { replaceUrl: true, state: { mediaData: media } });
+    } catch (error) {
+      console.error('Error loading re-encoded media:', error);
+    } finally {
+      this.isLoading = false;
       this.cdr.detectChanges();
     }
   }

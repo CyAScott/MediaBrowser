@@ -2,9 +2,10 @@ import { Location } from '@angular/common';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router } from '@angular/router';
 import { of, throwError } from 'rxjs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ImportService } from '../services/import.service';
-import { MediaReadModel, MediaService } from '../services/media.service';
+import { MediaReadModel, MediaService, ReencodeStatus } from '../services/media.service';
+import { ToastService } from '../toast/toast.service';
 import { ImportComponent } from '../import/import';
 import { SearchComponent } from '../search/search';
 import { PeopleData, PeopleSectionComponent } from './people-section/people-section.component';
@@ -45,6 +46,17 @@ function createMedia(overrides: Partial<MediaReadModel> = {}): MediaReadModel {
   };
 }
 
+function createReencodeStatus(overrides: Partial<ReencodeStatus> = {}): ReencodeStatus {
+  return {
+    mediaId: 'media-1',
+    state: 'Running',
+    progress: 0,
+    startedOn: '2024-01-01T00:00:00.000Z',
+    expiresOn: '2024-01-01T00:30:00.000Z',
+    ...overrides
+  };
+}
+
 describe('MediaEditorComponent', () => {
   let routeParams: Record<string, string | null>;
   let queryParams: Record<string, string | null>;
@@ -57,6 +69,13 @@ describe('MediaEditorComponent', () => {
     update: ReturnType<typeof vi.fn>;
     addChapter: ReturnType<typeof vi.fn>;
     updateThumbnail: ReturnType<typeof vi.fn>;
+    reencode: ReturnType<typeof vi.fn>;
+    getReencodeStatus: ReturnType<typeof vi.fn>;
+  };
+
+  let toastServiceMock: {
+    showError: ReturnType<typeof vi.fn>;
+    showSuccess: ReturnType<typeof vi.fn>;
   };
 
   let importServiceMock: {
@@ -86,7 +105,14 @@ describe('MediaEditorComponent', () => {
       getAllTags: vi.fn().mockReturnValue(of([])),
       update: vi.fn().mockReturnValue(of(createMedia())),
       addChapter: vi.fn().mockReturnValue(of(createMedia({ id: 'chapter-id' }))),
-      updateThumbnail: vi.fn().mockReturnValue(of(void 0))
+      updateThumbnail: vi.fn().mockReturnValue(of(void 0)),
+      reencode: vi.fn().mockReturnValue(of(createReencodeStatus())),
+      getReencodeStatus: vi.fn().mockReturnValue(of(createReencodeStatus()))
+    };
+
+    toastServiceMock = {
+      showError: vi.fn(),
+      showSuccess: vi.fn()
     };
 
     importServiceMock = {
@@ -118,6 +144,7 @@ describe('MediaEditorComponent', () => {
         { provide: MediaService, useValue: mediaServiceMock },
         { provide: ImportService, useValue: importServiceMock },
         { provide: Location, useValue: locationMock },
+        { provide: ToastService, useValue: toastServiceMock },
         {
           provide: Router,
           useValue: routerMock
@@ -492,5 +519,130 @@ describe('MediaEditorComponent', () => {
     expect(component.isCreatingThumbnail).toBe(false);
 
     errorSpy.mockRestore();
+  });
+
+  describe('re-encode', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    async function createEditComponent(media: MediaReadModel = createMedia()) {
+      routeParams['id'] = media.id;
+      mediaServiceMock.get.mockReturnValue(of(media));
+      const fixture = TestBed.createComponent(MediaEditorComponent);
+      const component = fixture.componentInstance;
+      await component.ngOnInit();
+      return component;
+    }
+
+    it('is only offered for videos that are not chapters in edit mode', async () => {
+      expect((await createEditComponent()).canReencode).toBe(true);
+      expect((await createEditComponent(createMedia({ parentId: 'parent' }))).canReencode).toBe(false);
+      expect((await createEditComponent(createMedia({ mime: 'image/png' }))).canReencode).toBe(false);
+
+      const component = await createEditComponent();
+      component.mode = MediaEditorMode.Import;
+      expect(component.canReencode).toBe(false);
+    });
+
+    it('opens and closes the confirmation modal', async () => {
+      const component = await createEditComponent();
+
+      component.openReencodeModal();
+      expect(component.isReencodeModalOpen()).toBe(true);
+
+      component.closeReencodeModal();
+      expect(component.isReencodeModalOpen()).toBe(false);
+    });
+
+    it('starts a re-encode, polls its progress and switches to the new media when it succeeds', async () => {
+      const component = await createEditComponent();
+      vi.useFakeTimers();
+
+      const newMedia = createMedia({ id: 'media-new', md5: 'new-md5' });
+      mediaServiceMock.get.mockReturnValue(of(newMedia));
+      mediaServiceMock.getReencodeStatus
+        .mockReturnValueOnce(of(createReencodeStatus({ progress: 0.425 })))
+        .mockReturnValueOnce(of(createReencodeStatus({ state: 'Succeeded', progress: 1, newMediaId: 'media-new' })));
+      const clearSpy = vi.spyOn(SearchComponent, 'clearCachedResults').mockImplementation(() => undefined);
+
+      component.openReencodeModal();
+      await component.confirmReencode();
+
+      expect(mediaServiceMock.reencode).toHaveBeenCalledWith('media-1');
+      expect(component.isReencodeModalOpen()).toBe(false);
+      expect(component.isReencoding()).toBe(true);
+      expect(component.controlsDisabled).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(MediaEditorComponent.REENCODE_POLL_INTERVAL_MS);
+      expect(mediaServiceMock.getReencodeStatus).toHaveBeenCalledWith('media-1');
+      expect(component.reencodeProgressText()).toBe('42%');
+
+      await vi.advanceTimersByTimeAsync(MediaEditorComponent.REENCODE_POLL_INTERVAL_MS);
+      expect(component.isReencoding()).toBe(false);
+      expect(mediaServiceMock.get).toHaveBeenCalledWith('media-new');
+      expect(component.mediaId).toBe('media-new');
+      expect(component.mediaData).toEqual(newMedia);
+      expect(clearSpy).toHaveBeenCalled();
+      expect(toastServiceMock.showSuccess).toHaveBeenCalled();
+      expect(routerMock.navigate).toHaveBeenCalledWith(['/edit', 'media-new'], {
+        replaceUrl: true,
+        state: { mediaData: newMedia }
+      });
+
+      // polling stops once the re-encode finished
+      await vi.advanceTimersByTimeAsync(MediaEditorComponent.REENCODE_POLL_INTERVAL_MS * 3);
+      expect(mediaServiceMock.getReencodeStatus).toHaveBeenCalledTimes(2);
+
+      clearSpy.mockRestore();
+    });
+
+    it('shows the error when the re-encode fails and keeps the media', async () => {
+      const component = await createEditComponent();
+      vi.useFakeTimers();
+
+      mediaServiceMock.getReencodeStatus.mockReturnValue(
+        of(createReencodeStatus({ state: 'Failed', error: 'ffmpeg exited with code 1.' }))
+      );
+
+      await component.confirmReencode();
+      await vi.advanceTimersByTimeAsync(MediaEditorComponent.REENCODE_POLL_INTERVAL_MS);
+
+      expect(toastServiceMock.showError).toHaveBeenCalledWith('ffmpeg exited with code 1.');
+      expect(component.isReencoding()).toBe(false);
+      expect(component.mediaId).toBe('media-1');
+      expect(routerMock.navigate).not.toHaveBeenCalled();
+    });
+
+    it('stops polling when the status cannot be read', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const component = await createEditComponent();
+      vi.useFakeTimers();
+
+      mediaServiceMock.getReencodeStatus.mockReturnValue(throwError(() => new Error('not found')));
+
+      await component.confirmReencode();
+      await vi.advanceTimersByTimeAsync(MediaEditorComponent.REENCODE_POLL_INTERVAL_MS * 3);
+
+      expect(mediaServiceMock.getReencodeStatus).toHaveBeenCalledTimes(1);
+      expect(component.reencodeStatus()).toBeNull();
+      expect(component.controlsDisabled).toBe(false);
+
+      errorSpy.mockRestore();
+    });
+
+    it('does not poll when the start request fails', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const component = await createEditComponent();
+
+      mediaServiceMock.reencode.mockReturnValue(throwError(() => new Error('not acceptable')));
+      await component.confirmReencode();
+
+      expect(errorSpy).toHaveBeenCalledWith('Error starting re-encode:', expect.any(Error));
+      expect(component.reencodeStatus()).toBeNull();
+      expect(mediaServiceMock.getReencodeStatus).not.toHaveBeenCalled();
+
+      errorSpy.mockRestore();
+    });
   });
 });

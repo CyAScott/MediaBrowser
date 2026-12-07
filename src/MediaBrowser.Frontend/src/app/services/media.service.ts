@@ -77,6 +77,21 @@ export interface UpdateThumbnailRequest {
   at: number;
 }
 
+export type ReencodeState = 'Running' | 'Succeeded' | 'Failed';
+
+export interface ReencodeStatus {
+  mediaId: string;
+  state: ReencodeState;
+  /** From 0 to 1, when ffmpeg reports it. */
+  progress?: number;
+  /** The media that replaced `mediaId` once the re-encode succeeded. */
+  newMediaId?: string;
+  error?: string;
+  startedOn: string;
+  completedOn?: string;
+  expiresOn: string;
+}
+
 export type MediaTagType = 'cast' | 'directors' | 'genres' | 'producers' | 'writers';
 
 @Injectable({
@@ -100,6 +115,15 @@ export class MediaService {
 
   addChapter(id: string, request: AddChapterRequest): Observable<MediaReadModel> {
     return this.apiService.post<MediaReadModel>(`/media/${id}/chapters`, request);
+  }
+
+  /** Starts re-encoding a video for mobile browsers, or returns the status of the re-encode already running. */
+  reencode(id: string): Observable<ReencodeStatus> {
+    return this.apiService.post<ReencodeStatus>(`/media/${id}/reencode`, null);
+  }
+
+  getReencodeStatus(id: string): Observable<ReencodeStatus> {
+    return this.apiService.get<ReencodeStatus>(`/media/${id}/reencode`);
   }
 
   private readonly seed: number = (Math.random() * 0x100000000 | 0);

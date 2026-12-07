@@ -2,22 +2,37 @@
   <div class="editor-container">
     <div class="editor-header">
       @if (hasNavigationHistory) {
-        <button class="back-button" (click)="cancel()" [disabled]="readWriteInProgress">
+        <button class="back-button" (click)="cancel()" [disabled]="controlsDisabled">
           <i class="fa-solid fa-chevron-left"></i>
         </button>
       }
       <h1>{{ headerTitle }}</h1>
       <div class="header-actions">
+        @if (canReencode) {
+          <button
+            class="reencode-button"
+            (click)="openReencodeModal()"
+            [disabled]="controlsDisabled"
+            title="Re-encode the file so it plays on all devices">
+            @if (isReencoding()) {
+              <i class="fa-solid fa-spinner fa-spin"></i>
+              Re-encoding {{ reencodeProgressText() }}
+            } @else {
+              <i class="fa-solid fa-film"></i>
+              Re-encode
+            }
+          </button>
+        }
         @if (mode === 'Edit') {
-          <button class="delete-button" (click)="openDeleteModal()" [disabled]="readWriteInProgress">
+          <button class="delete-button" (click)="openDeleteModal()" [disabled]="controlsDisabled">
             <i class="fa-solid fa-trash"></i>
             Delete
           </button>
         }
-        <button class="cancel-button" (click)="cancel()" [disabled]="readWriteInProgress">
+        <button class="cancel-button" (click)="cancel()" [disabled]="controlsDisabled">
           Cancel
         </button>
-        <button class="save-button" (click)="saveChanges()" [disabled]="readWriteInProgress">
+        <button class="save-button" (click)="saveChanges()" [disabled]="controlsDisabled">
           @if (!isSaving) {
             <i class="fa-solid fa-floppy-disk"></i>
           }
@@ -110,6 +125,40 @@
           </button>
         </div>
       </form>
+    </div>
+  </div>
+}
+
+@if (isReencodeModalOpen() && mediaData) {
+  <div class="modal-backdrop" (click)="onReencodeModalBackdropClick($event)">
+    <div class="modal-content" (click)="$event.stopPropagation()">
+      <div class="modal-header">
+        <h3>Re-encode Media</h3>
+        <button class="close-button" (click)="closeReencodeModal()" title="Close">
+          <i class="fa-solid fa-times"></i>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <p class="modal-text">
+          The file of <strong>{{ mediaData.title }}</strong> will be re-encoded to an MP4 that plays on mobile
+          devices. This can take a long time for large files.
+        </p>
+        <p class="modal-text">
+          When it finishes, the media and its chapters are replaced by copies for the new file and the
+          old files are moved to the deleted folder. Save any changes before you start.
+        </p>
+
+        <div class="modal-footer">
+          <button type="button" class="modal-button cancel-modal-button" (click)="closeReencodeModal()">
+            Cancel
+          </button>
+          <button type="button" class="modal-button confirm-reencode-button" (click)="confirmReencode()">
+            <i class="fa-solid fa-film"></i>
+            Re-encode
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 }

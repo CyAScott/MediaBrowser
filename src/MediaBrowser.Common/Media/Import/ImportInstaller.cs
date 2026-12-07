@@ -6,6 +6,7 @@ public static class ImportInstaller
     {
         services.AddSingleton<Ffmpeg>();
         services.AddSingleton<Nfo>();
+        services.AddSingleton<ReencodeService>();
     }
 
     public async static Task OnStartup(IServiceProvider services, CancellationToken cancellationToken)

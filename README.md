@@ -70,6 +70,7 @@ The best way to configure the service is through environment variables. Here are
 * `stopAfterSync` (boolean) - when true and `media__syncOnBoot` is true then the application will shutdown after importing the files.
 * `media__importExtensions` (dictionary) - a dictionary of file extensions and `order`, `mime`, and `ext`. The `order` is used to sort the dictionary so that using the mine for a file can be used to find a corresponding file extension (since it is possible to find multiple file extensions). The `mime` is the corresponding mime type for the file extension. The `ext` is the normalized file extension (i.e. `wave` is normalized to `wav`).
 * `media__importDirectory` (string) - a directory where files can be dumped so that they can be imported into the `media__mediaDirectory`.
+* `media__reencodeTtlMinutes` (number) - how long a re-encode (see [Re-encoding videos for iOS](#re-encoding-videos-for-ios)) may run before it is stopped, and how long the status of a finished re-encode is kept for polling. The default is `30`.
 
 # Features
 
@@ -85,6 +86,17 @@ Media can be tagged with cast members, directors, genres, producers, and writers
   * `GET /api/media/{tagType}` - list every distinct name for the tag type.
   * `GET /api/media/{tagType}/{name}/thumbnail` - get the tag's thumbnail (supports `If-Modified-Since`).
   * `POST /api/media/{tagType}/{name}/thumbnail` - upload a thumbnail (`multipart/form-data`, field `thumbnail`).
+
+## Re-encoding videos for iOS
+
+iOS devices will not play some videos: files with the `moov` atom at the end, files with more than one video and one audio stream (extra audio, subtitle, data, chapter or timecode tracks), and H.264 video at level 6.0 or higher. New imports are validated for these, and videos that were imported before can be fixed with the **Re-encode** button in the media editor (`/edit/:id`; only for videos that are not chapters).
+
+* **What ffmpeg does** - the output is always an MP4 with only the first video and the first audio stream, and the `moov` atom at the start (`-movflags +faststart`). H.264 video at level 5.2 or lower in 8-bit 4:2:0 is copied as is (fast and lossless); any other video is re-encoded to H.264 (`libx264`, CRF 20, scaled down to fit in 4K so the level stays below 6.0). AAC audio is copied; other audio is re-encoded to AAC.
+* **Replacing the media** - the new file is written to a temporary directory (the system temp directory; set `TMPDIR` to move it, e.g. to a mounted volume for very large files). When it is done, the media record and its chapters are cloned for the new file: same metadata, tags and thumbnails, with a new ID, MD5, size, ffprobe info (and MIME type/dimensions if they changed). New NFO files are written, then the old records are deleted and their files are moved to `media__deletedDirectory`. Metadata edits made while the re-encode runs are kept. If anything fails, the original media is left untouched.
+* **Background job** - the re-encode runs in the background and the editor polls its progress. It is stopped if it runs longer than `media__reencodeTtlMinutes`. Job status is kept in memory, which assumes a single instance of the service; a restart stops running re-encodes.
+* **API**:
+  * `POST /api/media/{id}/reencode` - start a re-encode (`202 Accepted` with the status). If one is already running for the media, its status is returned. `404` if the media does not exist; `406` for images, audio, and chapters.
+  * `GET /api/media/{id}/reencode` - the status: `state` (`Running`, `Succeeded`, `Failed`), `progress` (0 to 1), `newMediaId` (once it succeeded), `error`, `startedOn`, `completedOn`, `expiresOn`. `404` if there is no re-encode for the media, or its status expired.
 
 # TODO - Features
 

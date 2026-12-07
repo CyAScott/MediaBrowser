@@ -1,7 +1,7 @@
 namespace MediaBrowser.Media;
 
 [ApiController, Route("api/[controller]")]
-public partial class MediaController(Ffmpeg ffmpeg, MediaConfig mediaConfig, MediaDbContext context, Nfo nfo) : ControllerBase
+public partial class MediaController(Ffmpeg ffmpeg, MediaConfig mediaConfig, MediaDbContext context, Nfo nfo, ReencodeService reencodeService) : ControllerBase
 {
     [HttpGet("{id:guid}")]
     public async Task<ActionResult<MediaReadModel>> Get(Guid id)
@@ -23,44 +23,9 @@ public partial class MediaController(Ffmpeg ffmpeg, MediaConfig mediaConfig, Med
             return NotFound();
         }
 
-        var ids = new List<Guid>
-        {
-            media.Id
-        };
+        var files = await context.DeleteMediaRecords(mediaConfig, media);
 
-        IEnumerable<string> GetFiles(MediaEntity mediaEntity)
-        {
-            yield return mediaConfig.MediaFileLocation(media, ".nfo");
-            if (!mediaEntity.IsImage())
-            {
-                yield return mediaConfig.MediaFileLocation(mediaEntity, ".jpg");
-                yield return mediaConfig.MediaFileLocation(mediaEntity, "-fanart.jpg");
-            }
-        }
-
-        var files = GetFiles(media).ToList();
-
-        if (media.ParentId == null)
-        {
-            files.Add(mediaConfig.MediaFileLocation(media));
-
-            foreach (var chapter in await context.Media.Where(m => m.ParentId == id).ToListAsync())
-            {
-                ids.Add(chapter.Id);
-                files.AddRange(GetFiles(chapter));
-            }
-        }
-
-        await context.MediaJoined.Where(m => ids.Contains(m.Id)).ExecuteDeleteAsync();
-
-        foreach (var file in files)
-        {
-            if (System.IO.File.Exists(file))
-            {
-                var deletedFile = Path.Combine(mediaConfig.DeletedDirectory, Path.GetFileName(file));
-                System.IO.File.Move(file, deletedFile);
-            }
-        }
+        mediaConfig.MoveToDeletedDirectory(files);
 
         await context.SaveChangesAsync();
 
