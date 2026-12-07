@@ -41,6 +41,12 @@ public class MediaConfig(IConfiguration configuration)
     public string WritersDirectory { get; } = configuration["media:writersDirectory"]!;
     public bool SyncOnBoot { get; } = bool.Parse(configuration["media:syncOnBoot"] ?? "false");
     public bool StopAfterSync { get; } = bool.Parse(configuration["media:stopAfterSync"] ?? "true");
+
+    /// <summary>
+    /// How long a re-encode may run before it is stopped, and how long a finished re-encode's status is kept for polling.
+    /// </summary>
+    public TimeSpan ReencodeTtl { get; } = TimeSpan.FromMinutes(
+        double.Parse(configuration["media:reencodeTtlMinutes"] ?? "30", CultureInfo.InvariantCulture));
 }
 
 [ExcludeFromCodeCoverage(Justification = "POCO")]

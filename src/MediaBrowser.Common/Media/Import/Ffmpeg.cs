@@ -17,9 +17,10 @@ public class Ffmpeg(ILogger<Ffmpeg> log, MediaConfig mediaConfig)
                 RedirectStandardOutput = true
             })!;
 
-            await ffprobe.WaitForExitAsync(cancellationToken);
-
+            // Read before waiting: ffprobe blocks once the output pipe's buffer is full, so it would never exit
             var json = await ffprobe.StandardOutput.ReadToEndAsync(cancellationToken);
+
+            await ffprobe.WaitForExitAsync(cancellationToken);
 
             var response = JsonSerializer.Deserialize<FfprobeResponse>(json)!;
 
@@ -140,6 +141,133 @@ public class Ffmpeg(ILogger<Ffmpeg> log, MediaConfig mediaConfig)
         ["webp"] = "image/webp"
     };
 
+    /// <summary>
+    /// The largest frame area (in pixels) a re-encoded video may have. Capping at 4K UHD keeps x264's
+    /// automatically selected H.264 level at 5.2 or below; iOS devices will not play level 6.0+.
+    /// </summary>
+    public const int MaxReencodeFrameArea = 3840 * 2160;
+
+    /// <summary>
+    /// Builds the ffmpeg arguments that turn <paramref name="input"/> into an MP4 that iOS devices can play:
+    /// <list type="bullet">
+    /// <item>only the first video stream and the first audio stream are kept (no data, subtitle, chapter or timecode tracks),</item>
+    /// <item>the <c>moov</c> atom is written at the start of the file (<c>+faststart</c>),</item>
+    /// <item>video that is already H.264 level 5.2 or lower in 8-bit 4:2:0 is copied as is; anything else is re-encoded to H.264,</item>
+    /// <item>AAC audio is copied; anything else is re-encoded to AAC.</item>
+    /// </list>
+    /// </summary>
+    public static IReadOnlyList<string> BuildReencodeArguments(FfprobeResponse source, string input, string output)
+    {
+        var video = source.Streams?.FirstOrDefault(it => it.CodecType == "video" && !_imageCodecs.ContainsKey(it.CodecName ?? string.Empty));
+        var audio = source.Streams?.FirstOrDefault(it => it.CodecType == "audio");
+
+        var args = new List<string>
+        {
+            "-nostdin", "-y",
+            "-v", "error",
+            "-progress", "pipe:1", "-nostats",
+            "-i", input,
+            // "V" (upper case) skips attached pictures such as cover art
+            "-map", "0:V:0",
+            "-map", "0:a:0?",
+            "-map_chapters", "-1"
+        };
+
+        var canCopyVideo = video is {CodecName: "h264", Level: > 0 and <= 52, PixFmt: "yuv420p" or "yuvj420p"}
+            && (long)(video.Width ?? 0) * (video.Height ?? 0) <= MaxReencodeFrameArea;
+
+        if (canCopyVideo)
+        {
+            args.AddRange(["-c:v", "copy"]);
+        }
+        else
+        {
+            args.AddRange(["-c:v", "libx264", "-preset", "medium", "-crf", "20", "-profile:v", "high", "-pix_fmt", "yuv420p"]);
+
+            var (width, height) = GetReencodeSize(video?.Width, video?.Height);
+            if (width != video?.Width || height != video?.Height)
+            {
+                args.AddRange(["-vf", width == null || height == null
+                    ? "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+                    : $"scale={width}:{height}"]);
+            }
+        }
+
+        args.AddRange(audio?.CodecName == "aac" ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "192k"]);
+
+        args.AddRange(["-movflags", "+faststart", "-write_tmcd", "0", "-f", "mp4", output]);
+
+        return args;
+    }
+
+    /// <summary>
+    /// Returns an even width and height (required for 4:2:0) no larger than <see cref="MaxReencodeFrameArea"/>,
+    /// keeping the aspect ratio. Returns nulls when the source size is unknown.
+    /// </summary>
+    public static (int? Width, int? Height) GetReencodeSize(int? width, int? height)
+    {
+        if (width is not > 0 || height is not > 0)
+        {
+            return (null, null);
+        }
+
+        var scale = Math.Min(1d, Math.Sqrt((double)MaxReencodeFrameArea / ((long)width.Value * height.Value)));
+
+        return ((int)(width.Value * scale) / 2 * 2, (int)(height.Value * scale) / 2 * 2);
+    }
+
+    /// <summary>
+    /// Re-encodes <paramref name="input"/> into <paramref name="output"/> (see <see cref="BuildReencodeArguments"/>).
+    /// ffmpeg is killed if <paramref name="cancellationToken"/> is cancelled.
+    /// </summary>
+    /// <param name="onProgress">Called with a value from 0 to 1 as ffmpeg reports progress (needs <paramref name="duration"/>).</param>
+    /// <exception cref="FfmpegException">ffmpeg failed; the message has ffmpeg's error output.</exception>
+    public async Task Reencode(string input, string output, FfprobeResponse source, double? duration,
+        Action<double>? onProgress = null, CancellationToken cancellationToken = default)
+    {
+        var startInfo = new ProcessStartInfo("ffmpeg", BuildReencodeArguments(source, input, output))
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+
+        using var process = Process.Start(startInfo)!;
+        try
+        {
+            var errorOutput = process.StandardError.ReadToEndAsync(cancellationToken);
+
+            // -progress writes "key=value" lines; out_time is the position reached in the output
+            while (await process.StandardOutput.ReadLineAsync(cancellationToken) is { } line)
+            {
+                if (duration > 0
+                    && onProgress != null
+                    && line.StartsWith("out_time=", StringComparison.Ordinal)
+                    && TimeSpan.TryParse(line.AsSpan("out_time=".Length), CultureInfo.InvariantCulture, out var position))
+                {
+                    onProgress(Math.Clamp(position.TotalSeconds / duration.Value, 0, 1));
+                }
+            }
+
+            await process.WaitForExitAsync(cancellationToken);
+
+            if (process.ExitCode != 0 || !File.Exists(output))
+            {
+                var error = (await errorOutput).Trim();
+                throw new FfmpegException(
+                    $"ffmpeg exited with code {process.ExitCode}.{(error.Length == 0 ? "" : $" {error[^Math.Min(error.Length, 500)..]}")}");
+            }
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                log.LogWarning("Stopping ffmpeg re-encode of {Path}", input);
+                process.Kill(entireProcessTree: true);
+            }
+        }
+    }
+
     public async Task<bool> TryExtractThumbnail(string inputPath, string outputPath, TimeSpan? at = null, CancellationToken cancellationToken = default)
     {
         var timeAt = at?.ToString(@"hh\:mm\:ss\.f", CultureInfo.InvariantCulture);
@@ -174,3 +302,6 @@ public class Ffmpeg(ILogger<Ffmpeg> log, MediaConfig mediaConfig)
         }
     }
 }
+
+[ExcludeFromCodeCoverage(Justification = "POCO")]
+public class FfmpegException(string message) : Exception(message);

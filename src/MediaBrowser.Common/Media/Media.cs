@@ -221,6 +221,50 @@ public partial class MediaEntity
             .Select(name => new WriterEntity {Id = 0, Media = this, MediaId = Id, Name = name}).ToList();
     }
 
+    /// <summary>
+    /// Copies this media record (metadata, tags, thumbnail and chapter settings) for a replacement media file.
+    /// Only what is derived from the file changes: the MD5, MIME type, size, ffprobe info and the dimensions.
+    /// A parent media also takes the new file's duration; a chapter keeps its own start and duration.
+    /// </summary>
+    public MediaEntity CloneForFile(Guid id, Guid? parentId, string md5, string mime, long size, FfprobeResponse ffprobe)
+    {
+        var clone = new MediaEntity
+        {
+            Id = id,
+            ParentId = parentId,
+            Md5 = md5,
+            Mime = mime,
+            Size = size,
+            Ffprobe = ffprobe,
+            Width = ffprobe.Streams?.Select(it => it.Width).OfType<int>().Cast<int?>().FirstOrDefault() ?? Width,
+            Height = ffprobe.Streams?.Select(it => it.Height).OfType<int>().Cast<int?>().FirstOrDefault() ?? Height,
+            Duration = parentId == null && double.TryParse(ffprobe.Format?.Duration, CultureInfo.InvariantCulture, out var duration)
+                ? duration
+                : Duration,
+            Start = Start,
+            Path = Path,
+            Title = Title,
+            OriginalTitle = OriginalTitle,
+            Description = Description,
+            Rating = Rating,
+            UserStarRating = UserStarRating,
+            Published = Published,
+            CtimeMs = CtimeMs,
+            MtimeMs = MtimeMs,
+            CreatedOn = CreatedOn,
+            UpdatedOn = UpdatedOn,
+            Thumbnail = Thumbnail
+        };
+
+        clone.Cast = Cast.Select(it => new CastEntity {Id = 0, Media = clone, MediaId = id, Name = it.Name}).ToList();
+        clone.Directors = Directors.Select(it => new DirectorEntity {Id = 0, Media = clone, MediaId = id, Name = it.Name}).ToList();
+        clone.Genres = Genres.Select(it => new GenreEntity {Id = 0, Media = clone, MediaId = id, Name = it.Name}).ToList();
+        clone.Producers = Producers.Select(it => new ProducerEntity {Id = 0, Media = clone, MediaId = id, Name = it.Name}).ToList();
+        clone.Writers = Writers.Select(it => new WriterEntity {Id = 0, Media = clone, MediaId = id, Name = it.Name}).ToList();
+
+        return clone;
+    }
+
     public MediaEntity CreateChapter(AddChapterRequest request) => new()
     {
         Id = Guid.CreateVersion7(),

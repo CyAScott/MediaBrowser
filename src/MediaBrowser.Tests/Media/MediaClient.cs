@@ -14,6 +14,15 @@ public class MediaClient(HttpClient client)
     public Task<HttpResponseMessage<MediaReadModel>> AddChapter(Guid id, AddChapterRequest request) =>
         client.PostAsync<MediaReadModel, AddChapterRequest>($"/api/media/{id}/chapters", request);
 
+    public async Task<HttpResponseMessage<ReencodeStatus>> Reencode(Guid id)
+    {
+        var message = await client.PostAsync($"/api/media/{id}/reencode", null);
+        return new(message, message.IsSuccessStatusCode ? await message.Content.ReadFromJsonAsync<ReencodeStatus>() : null);
+    }
+
+    public Task<HttpResponseMessage<ReencodeStatus>> GetReencodeStatus(Guid id) =>
+        client.GetAsync<ReencodeStatus>($"/api/media/{id}/reencode");
+
     public Task<HttpResponseMessage<SearchResponse>> Search(SearchRequest request)
     {
         var query = new Dictionary<string, object?>
