@@ -2,6 +2,7 @@ import { Component, inject, HostListener } from '@angular/core';
 import { Router, RouterModule } from '@angular/router';
 import { CommonModule } from '@angular/common';
 import { UsersService } from '../services/users.service';
+import { DownloadService } from '../services/download.service';
 import { firstValueFrom } from 'rxjs';
 import { SearchQueryParams } from '../search/search-query-params';
 
@@ -15,6 +16,7 @@ import { SearchQueryParams } from '../search/search-query-params';
 export class NavigationTabsComponent {
   private router = inject(Router);
   protected usersService = inject(UsersService);
+  private downloadService = inject(DownloadService);
 
   defaultSort = SearchQueryParams.DEFAULT_SORT;
   isDropdownOpen = false;
@@ -26,6 +28,8 @@ export class NavigationTabsComponent {
   }
 
   async logout(): Promise<void> {
+    // Downloads belong to the signed-in user, so remove them before signing out.
+    await this.downloadService.clear();
     await firstValueFrom(this.usersService.logout());
     this.router.navigate(['/login']);
   }

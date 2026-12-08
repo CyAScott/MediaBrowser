@@ -103,9 +103,18 @@ iOS devices will not play some videos: files with the `moov` atom at the end, fi
 * M3u playlist support.
 ## Progressive Web App and offline static files
 
-The frontend is a Progressive Web App: it has a web app manifest (`/manifest.webmanifest`) and icons, so browsers offer to install it, and a service worker (`/sw.js`) that keeps the app's static files in the browser cache. Media and `/api` calls are never cached.
+The frontend is a Progressive Web App: it has a web app manifest (`/manifest.webmanifest`) and icons, so browsers offer to install it, and a service worker (`/sw.js`) that keeps the app's static files in the browser cache. Media is only cached when you download it for offline viewing (see below); other `/api` calls are never cached.
 
 * **Static file manifest** - `npm run build` (in `src/MediaBrowser.Frontend`) writes `static-files.csv` to the web root after the Angular build. It has the columns `MD5` (hash of the file contents) and `Route` (the URL to download the file from) for every static file except `sw.js`, source maps and the CSV itself.
 * **Cache by hash** - the service worker downloads the CSV and stores each file in Cache Storage once per MD5, with a reference count of the routes that point at it. The route → MD5 map, the reference counts and the CSV's `Last-Modified` are kept in IndexedDB (`mediabrowser-static-files`). When a file's reference count drops to zero it is purged from the cache.
 * **Updates** - every page load (including a refresh) sends the service worker a message to check the CSV with `If-Modified-Since`. If it changed, new files are downloaded, unreferenced ones are purged, and the app shows a toast asking to refresh to load the new version. If a download fails nothing is saved and the next page load tries again.
 * **Development** - the service worker is only registered in production builds; `ng serve` does not use it.
+
+### Offline downloads
+
+Media can be downloaded to watch offline. The **Downloads** tab works without a connection; the other tabs (search, metadata, import) still need the server.
+
+* **Download** - the download icon on a search result asks the service worker to fetch the media file and its thumbnail into Cache Storage (`mediabrowser-downloads`). Progress shows on the card and in the Downloads tab. When the download finishes, the full media record (title, description, cast, genres and the other NFO fields) is saved in IndexedDB (`mediabrowser-downloads`). If the download fails, nothing is kept.
+* **Playback** - a downloaded item opens in the player at the usual `/player/:id` route. The service worker answers the media file and thumbnail URLs from the cache, including byte-range requests so seeking works. If `GET /api/media/{id}` fails because the device is offline, the worker returns the saved record instead.
+* **Removal** - remove a download, or cancel one in progress, with the button on its card in the Downloads tab. **Logging out deletes every download.**
+* **Limits** - downloads need the service worker, so they are not available in development (`ng serve`) or over plain HTTP other than `localhost`. The app asks the browser for persistent storage, but the browser can still limit how much it stores. Keep the app open while a large file downloads: browsers may stop a service worker that runs for a long time.

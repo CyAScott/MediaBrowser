@@ -9,3 +9,71 @@ export interface CheckStaticFilesMessage {
 export interface StaticFilesUpdatedMessage {
   type: typeof STATIC_FILES_UPDATED;
 }
+
+// Offline downloads (see downloads.ts). App -> service worker:
+export const DOWNLOAD_MEDIA = 'download-media';
+export const REMOVE_DOWNLOAD = 'remove-download';
+export const CLEAR_DOWNLOADS = 'clear-downloads';
+/** Asks the worker to report the downloads in progress, e.g. after a page reload. */
+export const GET_DOWNLOAD_PROGRESS = 'get-download-progress';
+/** Sent while downloads run so the browser does not stop the idle worker. */
+export const KEEP_ALIVE = 'keep-alive';
+
+// Service worker -> app:
+export const DOWNLOAD_PROGRESS = 'download-progress';
+export const DOWNLOAD_COMPLETE = 'download-complete';
+export const DOWNLOAD_FAILED = 'download-failed';
+
+/** The fields of a media record the worker needs; the whole record is stored. */
+export interface DownloadableMedia {
+  id: string;
+  url: string;
+  thumbnailUrl?: string | null;
+  size?: number;
+}
+
+export interface DownloadMediaMessage<T extends DownloadableMedia = DownloadableMedia> {
+  type: typeof DOWNLOAD_MEDIA;
+  media: T;
+}
+
+export interface RemoveDownloadMessage {
+  type: typeof REMOVE_DOWNLOAD;
+  id: string;
+}
+
+export interface ClearDownloadsMessage {
+  type: typeof CLEAR_DOWNLOADS;
+}
+
+export interface GetDownloadProgressMessage {
+  type: typeof GET_DOWNLOAD_PROGRESS;
+}
+
+export interface KeepAliveMessage {
+  type: typeof KEEP_ALIVE;
+}
+
+export interface DownloadProgressMessage<T extends DownloadableMedia = DownloadableMedia> {
+  type: typeof DOWNLOAD_PROGRESS;
+  media: T;
+  received: number;
+  /** Total bytes, when known. */
+  total?: number;
+}
+
+export interface DownloadCompleteMessage {
+  type: typeof DOWNLOAD_COMPLETE;
+  id: string;
+}
+
+export interface DownloadFailedMessage {
+  type: typeof DOWNLOAD_FAILED;
+  id: string;
+  error: string;
+}
+
+export type DownloadWorkerMessage =
+  | DownloadProgressMessage
+  | DownloadCompleteMessage
+  | DownloadFailedMessage;

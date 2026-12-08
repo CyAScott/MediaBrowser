@@ -94,6 +94,13 @@
           </a>
         </div>
       </div>
+      <a
+        [class.active]="isActiveRoute('/downloads')"
+        [routerLink]="['/downloads']"
+        class="tab-button"
+        title="Downloads">
+        <span class="tab-icon"><i class="fa-solid fa-download"></i></span>
+      </a>
       <a 
         [class.active]="isActiveRoute('/import')"
         [routerLink]="['/import']"

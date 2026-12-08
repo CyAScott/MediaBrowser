@@ -1,0 +1,31 @@
+.download-title {
+  color: var(--fg1);
+  font-size: 1.5rem;
+  font-weight: bold;
+  opacity: 0.8;
+  overflow-wrap: anywhere;
+  padding: 0 0.5rem;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+}
+
+.download-progress {
+  color: var(--fg1);
+  font-size: 1rem;
+  margin-top: 0.5rem;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+}
+
+.result-card.downloading {
+  cursor: default;
+}
+
+/* Keep the progress visible without hovering. */
+.progress-overlay {
+  opacity: 1;
+}
+
+@media (max-width: 768px) {
+  .download-title {
+    font-size: 1rem;
+  }
+}

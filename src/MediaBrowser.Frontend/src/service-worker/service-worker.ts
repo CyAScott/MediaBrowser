@@ -1,7 +1,20 @@
 /// <reference lib="webworker" />
 // Entry point of the service worker, bundled to `sw.js` by scripts/build-service-worker.mjs.
+import { DOWNLOADS_CACHE_NAME, MediaDownloads } from './downloads';
+import { IdbDownloadStore } from './downloads-store';
 import { IdbStaticCacheStore } from './idb-store';
-import { CHECK_STATIC_FILES, STATIC_FILES_UPDATED, StaticFilesUpdatedMessage } from './messages';
+import {
+  CHECK_STATIC_FILES,
+  CLEAR_DOWNLOADS,
+  DOWNLOAD_MEDIA,
+  DownloadMediaMessage,
+  DownloadWorkerMessage,
+  GET_DOWNLOAD_PROGRESS,
+  REMOVE_DOWNLOAD,
+  RemoveDownloadMessage,
+  STATIC_FILES_UPDATED,
+  StaticFilesUpdatedMessage,
+} from './messages';
 import { CACHE_NAME, StaticCache, SyncResult } from './static-cache';
 
 declare const self: ServiceWorkerGlobalScope;
@@ -10,6 +23,21 @@ const staticCache = new StaticCache({
   fetch: (input, init) => fetch(input, init),
   openCache: () => caches.open(CACHE_NAME),
   store: new IdbStaticCacheStore(indexedDB),
+  scope: self.registration.scope,
+});
+
+async function broadcast(message: StaticFilesUpdatedMessage | DownloadWorkerMessage): Promise<void> {
+  for (const client of await self.clients.matchAll({ type: 'window' })) {
+    client.postMessage(message);
+  }
+}
+
+const downloads = new MediaDownloads({
+  fetch: (input, init) => fetch(input, init),
+  openCache: () => caches.open(DOWNLOADS_CACHE_NAME),
+  deleteCache: () => caches.delete(DOWNLOADS_CACHE_NAME),
+  store: new IdbDownloadStore(indexedDB),
+  notify: (message) => void broadcast(message),
   scope: self.registration.scope,
 });
 
@@ -26,10 +54,7 @@ async function notifyUpdated(result: SyncResult | null): Promise<void> {
   if (result?.status !== 'updated' || result.firstSync) {
     return;
   }
-  const message: StaticFilesUpdatedMessage = { type: STATIC_FILES_UPDATED };
-  for (const client of await self.clients.matchAll({ type: 'window' })) {
-    client.postMessage(message);
-  }
+  await broadcast({ type: STATIC_FILES_UPDATED });
 }
 
 self.addEventListener('install', (event) => {
@@ -42,22 +67,60 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('message', (event) => {
-  if ((event.data as { type?: unknown } | null)?.type === CHECK_STATIC_FILES) {
-    event.waitUntil(sync().then(notifyUpdated));
+  const data = event.data as { type?: unknown } | null;
+  switch (data?.type) {
+    case CHECK_STATIC_FILES:
+      event.waitUntil(sync().then(notifyUpdated));
+      break;
+    case DOWNLOAD_MEDIA:
+      // waitUntil keeps the worker alive for the whole download.
+      event.waitUntil(downloads.download((data as DownloadMediaMessage).media));
+      break;
+    case REMOVE_DOWNLOAD:
+      event.waitUntil(downloads.remove((data as RemoveDownloadMessage).id));
+      break;
+    case CLEAR_DOWNLOADS:
+      event.waitUntil(downloads.clear());
+      break;
+    case GET_DOWNLOAD_PROGRESS:
+      downloads.progress().forEach((message) => event.source?.postMessage(message));
+      break;
+    // KEEP_ALIVE needs no handling: receiving any event resets the worker's idle timer.
   }
 });
 
 self.addEventListener('fetch', (event) => {
-  if (!staticCache.routeFor(event.request)) {
+  const { request } = event;
+
+  if (downloads.handles(request)) {
+    event.respondWith(
+      downloads
+        .respond(request)
+        .catch((error: unknown) => {
+          console.warn('Download cache lookup failed', error);
+          return null;
+        })
+        .then((response) => response ?? fetch(request)),
+    );
+    return;
+  }
+
+  const recordId = downloads.recordIdFor(request);
+  if (recordId) {
+    event.respondWith(downloads.respondRecord(request, recordId));
+    return;
+  }
+
+  if (!staticCache.routeFor(request)) {
     return;
   }
   event.respondWith(
     staticCache
-      .respond(event.request)
+      .respond(request)
       .catch((error: unknown) => {
         console.warn('Static file cache lookup failed', error);
         return null;
       })
-      .then((response) => response ?? fetch(event.request)),
+      .then((response) => response ?? fetch(request)),
   );
 });
