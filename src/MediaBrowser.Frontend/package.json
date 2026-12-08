@@ -5,7 +5,9 @@
   "main": "index.js",
   "scripts": {
     "clean": "rm -f -r ../MediaBrowser/wwwroot",
-    "build": "npm run clean && ng build && mv ../MediaBrowser/wwwroot/browser/* ../MediaBrowser/wwwroot/ && rmdir ../MediaBrowser/wwwroot/browser",
+    "build": "npm run clean && ng build && mv ../MediaBrowser/wwwroot/browser/* ../MediaBrowser/wwwroot/ && rmdir ../MediaBrowser/wwwroot/browser && npm run build-sw && npm run static-manifest",
+    "build-sw": "tsc -p tsconfig.sw.json && node scripts/build-service-worker.mjs ../MediaBrowser/wwwroot",
+    "static-manifest": "node scripts/generate-static-manifest.mjs ../MediaBrowser/wwwroot",
     "ng": "ng",
     "serve": "ng serve",
     "build-angular": "ng build",
@@ -37,6 +39,7 @@
     "@angular/compiler-cli": "^21.0.0",
     "@playwright/test": "^1.42.0",
     "@vitest/coverage-v8": "^4.0.0",
+    "esbuild": "0.27.3",
     "jsdom": "^24.0.0",
     "typescript": "^5.9.3",
     "vitest": "^4.0.0",

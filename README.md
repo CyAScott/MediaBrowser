@@ -101,3 +101,11 @@ iOS devices will not play some videos: files with the `moov` atom at the end, fi
 # TODO - Features
 
 * M3u playlist support.
+## Progressive Web App and offline static files
+
+The frontend is a Progressive Web App: it has a web app manifest (`/manifest.webmanifest`) and icons, so browsers offer to install it, and a service worker (`/sw.js`) that keeps the app's static files in the browser cache. Media and `/api` calls are never cached.
+
+* **Static file manifest** - `npm run build` (in `src/MediaBrowser.Frontend`) writes `static-files.csv` to the web root after the Angular build. It has the columns `MD5` (hash of the file contents) and `Route` (the URL to download the file from) for every static file except `sw.js`, source maps and the CSV itself.
+* **Cache by hash** - the service worker downloads the CSV and stores each file in Cache Storage once per MD5, with a reference count of the routes that point at it. The route → MD5 map, the reference counts and the CSV's `Last-Modified` are kept in IndexedDB (`mediabrowser-static-files`). When a file's reference count drops to zero it is purged from the cache.
+* **Updates** - every page load (including a refresh) sends the service worker a message to check the CSV with `If-Modified-Since`. If it changed, new files are downloaded, unreferenced ones are purged, and the app shows a toast asking to refresh to load the new version. If a download fails nothing is saved and the next page load tries again.
+* **Development** - the service worker is only registered in production builds; `ng serve` does not use it.
