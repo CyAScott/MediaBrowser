@@ -48,6 +48,11 @@ export const routes: Routes = [
     loadComponent: () => import('./meta/meta').then(m => m.MetaComponent),
     canActivate: [authGuard]
   },
+  {
+    path: 'downloads',
+    loadComponent: () => import('./downloads/downloads').then(m => m.DownloadsComponent),
+    canActivate: [authGuard]
+  },
   { 
     path: 'user-management', 
     loadComponent: () => import('./user-management/user-management').then(m => m.UserManagementComponent),

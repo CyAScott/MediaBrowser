@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MediaReadModel } from '../services/media.service';
 import { SearchContentComponent } from './search-content';
+import { DownloadService } from '../services/download.service';
 
 function createMediaResult(overrides: Partial<MediaReadModel> = {}): MediaReadModel {
   return {
@@ -108,5 +109,60 @@ describe('SearchContentComponent', () => {
     expect(state.mediaData).toBe(second);
     expect(state.searchContext?.currentIndex).toBe(1);
     expect(state.searchContext?.searchParams).toBe(component.parameters);
+  });
+
+  describe('downloads', () => {
+    const downloaded = new Set<string>();
+    const progress = new Map<string, { percent?: number }>();
+    const downloadServiceMock = {
+      download: vi.fn(),
+      isDownloaded: (id: string) => downloaded.has(id),
+      progressOf: (id: string) => progress.get(id)
+    };
+
+    function createComponent() {
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        imports: [SearchContentComponent],
+        providers: [{ provide: DownloadService, useValue: downloadServiceMock }]
+      });
+      return TestBed.createComponent(SearchContentComponent).componentInstance;
+    }
+
+    beforeEach(() => {
+      downloaded.clear();
+      progress.clear();
+      downloadServiceMock.download.mockClear();
+    });
+
+    it('downloads a result without following the card link', () => {
+      const component = createComponent();
+      const result = createMediaResult();
+      const event = new MouseEvent('click', { cancelable: true });
+      const stopPropagation = vi.spyOn(event, 'stopPropagation');
+
+      component.onDownloadClick(event, result);
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(stopPropagation).toHaveBeenCalled();
+      expect(downloadServiceMock.download).toHaveBeenCalledWith(result);
+    });
+
+    it('shows the download state of a result', () => {
+      const component = createComponent();
+      const result = createMediaResult();
+
+      expect(component.getDownloadIconClass(result)).toContain('fa-download');
+      expect(component.getDownloadTitle(result)).toBe('Download for offline use');
+
+      progress.set(result.id, { percent: 40 });
+      expect(component.getDownloadIconClass(result)).toContain('fa-spinner');
+      expect(component.getDownloadTitle(result)).toBe('Downloading 40%');
+
+      progress.clear();
+      downloaded.add(result.id);
+      expect(component.getDownloadIconClass(result)).toContain('fa-circle-check');
+      expect(component.getDownloadTitle(result)).toBe('Downloaded for offline use');
+    });
   });
 });

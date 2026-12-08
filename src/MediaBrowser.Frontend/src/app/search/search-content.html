@@ -24,6 +24,20 @@
             <i class="fa-solid fa-file-pen"></i>
           </a>
         </div>
+        <button
+          (click)="onDownloadClick($event, result)"
+          (mousedown)="$event.stopPropagation()"
+          [class.downloaded]="downloadService.isDownloaded(result.id)"
+          [disabled]="downloadService.isDownloaded(result.id) || !!downloadService.progressOf(result.id)"
+          [title]="getDownloadTitle(result)"
+          [attr.aria-label]="getDownloadTitle(result)"
+          class="download-icon"
+          type="button">
+          <i [class]="getDownloadIconClass(result)"></i>
+          @if (downloadService.progressOf(result.id)?.percent; as percent) {
+            <span class="download-percent">{{ percent }}%</span>
+          }
+        </button>
         <div class="file-type-badge">
           <i [class]="'fa-solid ' + getFileTypeIcon(result)"></i>
         </div>

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { of } from 'rxjs';
 import { NavigationTabsComponent } from './navigation-tabs';
 import { UsersService } from '../services/users.service';
+import { DownloadService } from '../services/download.service';
 import { SearchQueryParams } from '../search/search-query-params';
 
 describe('NavigationTabsComponent', () => {
@@ -19,7 +20,12 @@ describe('NavigationTabsComponent', () => {
     isAuthenticated: vi.fn(() => true)
   };
 
+  const downloadServiceMock = {
+    clear: vi.fn(async () => undefined)
+  };
+
   beforeEach(() => {
+    downloadServiceMock.clear.mockClear();
     routerMock.url = '/search';
     routerMock.navigate.mockReset();
     usersServiceMock.logout.mockClear();
@@ -29,7 +35,8 @@ describe('NavigationTabsComponent', () => {
       imports: [NavigationTabsComponent],
       providers: [
         { provide: Router, useValue: routerMock },
-        { provide: UsersService, useValue: usersServiceMock }
+        { provide: UsersService, useValue: usersServiceMock },
+        { provide: DownloadService, useValue: downloadServiceMock }
       ]
     });
 
@@ -47,8 +54,12 @@ describe('NavigationTabsComponent', () => {
     expect(component.isActiveRoute('/import')).toBe(false);
   });
 
-  it('logs out and navigates to login', async () => {
+  it('clears downloads, logs out and navigates to login', async () => {
     await component.logout();
+
+    expect(downloadServiceMock.clear).toHaveBeenCalledTimes(1);
+    expect(downloadServiceMock.clear.mock.invocationCallOrder[0])
+      .toBeLessThan(usersServiceMock.logout.mock.invocationCallOrder[0]);
 
     expect(usersServiceMock.logout).toHaveBeenCalledTimes(1);
     expect(routerMock.navigate).toHaveBeenCalledWith(['/login']);

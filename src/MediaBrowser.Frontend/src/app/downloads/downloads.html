@@ -1,0 +1,64 @@
+<div class="meta-container">
+  <div class="meta-header">
+    <h2>Downloads</h2>
+  </div>
+
+  <div class="meta-content">
+    @if (!isEmpty()) {
+      <div class="meta-grid">
+        @for (progress of inProgress(); track progress.media.id) {
+          <div
+            class="result-card downloading"
+            [style.background-image]="backgroundImage(progress.media.thumbnailUrl)"
+            [title]="progress.media.title">
+            <div class="card-overlay progress-overlay">
+              <div class="meta-info">
+                <div class="download-title">{{ progress.media.title }}</div>
+                <div class="download-progress">
+                  <i class="fa-solid fa-spinner fa-spin"></i> {{ progressLabel(progress) }}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              class="upload-icon"
+              title="Cancel download"
+              aria-label="Cancel download"
+              (click)="remove($event, progress.media.id)">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </div>
+        }
+        @for (download of downloads(); track download.id) {
+          <div
+            class="result-card"
+            [style.background-image]="backgroundImage(download.media.thumbnailUrl)">
+            <a
+              class="result-link"
+              [title]="tooltip(download)"
+              [routerLink]="['/player', download.id]"
+              [state]="playerState(download)">
+              <div class="card-overlay">
+                <div class="meta-info">
+                  <div class="download-title">{{ download.media.title }}</div>
+                </div>
+              </div>
+            </a>
+            <button
+              type="button"
+              class="upload-icon"
+              title="Remove download"
+              aria-label="Remove download"
+              (click)="remove($event, download.id)">
+              <i class="fa-solid fa-trash"></i>
+            </button>
+          </div>
+        }
+      </div>
+    } @else {
+      <div class="empty-state">
+        <span>No downloads. Use the download icon on a search result to watch it offline.</span>
+      </div>
+    }
+  </div>
+</div>

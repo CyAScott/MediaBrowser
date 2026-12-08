@@ -1,0 +1,15 @@
+/* Type-checks the service worker (src/service-worker), which runs in a worker scope, not the DOM. */
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./out-tsc/sw",
+    "lib": ["ES2022", "WebWorker"],
+    "types": [],
+    "noEmit": true,
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": ["src/service-worker/**/*.ts"],
+  "exclude": ["src/service-worker/**/*.spec.ts"]
+}

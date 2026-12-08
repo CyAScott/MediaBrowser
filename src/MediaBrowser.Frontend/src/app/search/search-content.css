@@ -75,6 +75,42 @@
   text-shadow: 0.25rem 0.25rem 1rem black;
 }
 
+.download-icon {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: none;
+  border: none;
+  color: var(--fg1);
+  padding: 4px;
+  border-radius: 4px;
+  font-size: 1.25rem;
+  z-index: 10;
+  opacity: 0.7;
+  cursor: pointer;
+  text-shadow: 0.25rem 0.25rem 1rem black;
+}
+
+.download-icon:hover:not(:disabled) {
+  opacity: 1;
+}
+
+.download-icon:disabled {
+  cursor: default;
+}
+
+.download-icon.downloaded {
+  opacity: 0.9;
+}
+
+.download-percent {
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
 /* Responsive adjustments */
 @media (max-width: 768px) {
   .search-grid {

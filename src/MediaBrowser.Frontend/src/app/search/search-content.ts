@@ -1,7 +1,8 @@
 import { CommonModule } from '@angular/common';
-import { Component, EventEmitter, Input, Output, ViewChild, ElementRef } from '@angular/core';
+import { Component, EventEmitter, Input, Output, ViewChild, ElementRef, inject } from '@angular/core';
 import { RouterModule } from '@angular/router';
 import { MediaReadModel } from '../services/media.service';
+import { DownloadService } from '../services/download.service';
 import { SpinnerComponent } from '../spinner/spinner';
 import { ReadonlyInfoSectionComponent } from '../media-editor/readonly-info-section/readonly-info-section.component';
 import { SearchQueryParams } from './search-query-params';
@@ -15,6 +16,7 @@ import { PlayerNavigationState } from '../player/player';
 })
 export class SearchContentComponent {
   protected readonly SearchQueryParams = SearchQueryParams;
+  protected readonly downloadService = inject(DownloadService);
   @Input() hasMoreResults: boolean = true;
   @Input() isLoading: boolean = false;
   @Input() results: MediaReadModel[] = [];
@@ -71,6 +73,33 @@ export class SearchContentComponent {
     }
 
     return tooltip;
+  }
+
+  onDownloadClick(event: MouseEvent, result: MediaReadModel): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.downloadService.download(result);
+  }
+
+  getDownloadTitle(result: MediaReadModel): string {
+    if (this.downloadService.isDownloaded(result.id)) {
+      return 'Downloaded for offline use';
+    }
+    const progress = this.downloadService.progressOf(result.id);
+    if (progress) {
+      return progress.percent === undefined ? 'Downloading...' : `Downloading ${progress.percent}%`;
+    }
+    return 'Download for offline use';
+  }
+
+  getDownloadIconClass(result: MediaReadModel): string {
+    if (this.downloadService.isDownloaded(result.id)) {
+      return 'fa-solid fa-circle-check';
+    }
+    if (this.downloadService.progressOf(result.id)) {
+      return 'fa-solid fa-spinner fa-spin';
+    }
+    return 'fa-solid fa-download';
   }
 
   onScroll(event: Event): void {
