@@ -1,15 +1,39 @@
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { of, throwError } from 'rxjs';
 import { ImportComponent } from './import';
 import { ImportFileInfo, ImportService } from '../services/import.service';
+import { ReencodeStatus } from '../services/media.service';
+import { ToastService } from '../toast/toast.service';
 
 type ImportServiceMock = {
   files: ReturnType<typeof vi.fn>;
   uploadFile: ReturnType<typeof vi.fn>;
+  reencode: ReturnType<typeof vi.fn>;
+  getReencodeStatus: ReturnType<typeof vi.fn>;
 };
+
+type ToastServiceMock = {
+  showError: ReturnType<typeof vi.fn>;
+  showSuccess: ReturnType<typeof vi.fn>;
+};
+
+function getToastServiceMock(): ToastServiceMock {
+  return TestBed.inject(ToastService) as unknown as ToastServiceMock;
+}
+
+function createReencodeStatus(overrides: Partial<ReencodeStatus> = {}): ReencodeStatus {
+  return {
+    fileName: 'movie.mkv',
+    state: 'Running',
+    progress: 0,
+    startedOn: '2025-01-01T00:00:00Z',
+    expiresOn: '2025-01-01T00:30:00Z',
+    ...overrides
+  };
+}
 
 function getImportServiceMock(): ImportServiceMock {
   return TestBed.inject(ImportService) as unknown as ImportServiceMock;
@@ -40,11 +64,24 @@ describe('ImportComponent', () => {
           provide: ImportService,
           useValue: {
             files: vi.fn(),
-            uploadFile: vi.fn()
+            uploadFile: vi.fn(),
+            reencode: vi.fn(),
+            getReencodeStatus: vi.fn()
+          }
+        },
+        {
+          provide: ToastService,
+          useValue: {
+            showError: vi.fn(),
+            showSuccess: vi.fn()
           }
         }
       ]
     }).compileComponents();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('creates the component', () => {
@@ -223,5 +260,167 @@ describe('ImportComponent', () => {
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('.upload-error')?.textContent).toContain('Only audio and video files are allowed.');
+  });
+
+  describe('re-encode', () => {
+    async function createComponent(files: ImportFileInfo[]) {
+      getImportServiceMock().files.mockReturnValue(of(files));
+      const fixture = TestBed.createComponent(ImportComponent);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      return fixture;
+    }
+
+    it('names the re-encoded file after the original', () => {
+      expect(ImportComponent.reencodedFileName('movie.mkv')).toBe('movie-re-encoded.mp4');
+      expect(ImportComponent.reencodedFileName('my.movie.mp4')).toBe('my.movie-re-encoded.mp4');
+    });
+
+    it('shows the re-encode button only for videos', async () => {
+      const fixture = await createComponent([
+        createImportFileInfo({ name: 'movie.mkv', mime: 'video/x-matroska' }),
+        createImportFileInfo({ name: 'song.mp3', mime: 'audio/mpeg' }),
+        createImportFileInfo({ name: 'photo.png', mime: 'image/png' })
+      ]);
+
+      const rows = (fixture.nativeElement as HTMLElement).querySelectorAll('tbody tr');
+      expect(rows[0].querySelector('.reencode-btn')).not.toBeNull();
+      expect(rows[1].querySelector('.reencode-btn')).toBeNull();
+      expect(rows[2].querySelector('.reencode-btn')).toBeNull();
+      rows.forEach(row => expect(row.querySelector('a.import-btn')).not.toBeNull());
+    });
+
+    it('opens and closes the confirmation with the new file name', async () => {
+      const fixture = await createComponent([createImportFileInfo({ name: 'movie.mkv' })]);
+      const compiled = fixture.nativeElement as HTMLElement;
+
+      compiled.querySelector<HTMLButtonElement>('.reencode-btn')!.click();
+      fixture.detectChanges();
+
+      expect(fixture.componentInstance.reencodeCandidate()?.title).toBe('movie.mkv');
+      expect(compiled.querySelector('.modal-content')?.textContent).toContain('movie-re-encoded.mp4');
+
+      compiled.querySelector<HTMLButtonElement>('.cancel-modal-button')!.click();
+      fixture.detectChanges();
+
+      expect(fixture.componentInstance.reencodeCandidate()).toBeNull();
+      expect(compiled.querySelector('.modal-content')).toBeNull();
+    });
+
+    it('starts a re-encode, polls its progress and refreshes the files when it succeeds', async () => {
+      const importService = getImportServiceMock();
+      const toastService = getToastServiceMock();
+      const fixture = await createComponent([createImportFileInfo({ name: 'movie.mkv' })]);
+      const component = fixture.componentInstance;
+      vi.useFakeTimers();
+
+      importService.reencode.mockReturnValue(of(createReencodeStatus()));
+      importService.getReencodeStatus
+        .mockReturnValueOnce(of(createReencodeStatus({ progress: 0.425 })))
+        .mockReturnValueOnce(
+          of(createReencodeStatus({ state: 'Succeeded', progress: 1, newFileName: 'movie-re-encoded.mp4' }))
+        );
+      importService.files.mockReturnValue(of([createImportFileInfo({ name: 'movie-re-encoded.mp4' })]));
+
+      component.openReencodeModal(component.files[0]);
+      await component.confirmReencode();
+      fixture.detectChanges();
+
+      expect(importService.reencode).toHaveBeenCalledWith('movie.mkv');
+      expect(component.reencodeCandidate()).toBeNull();
+      expect(component.isReencoding('movie.mkv')).toBe(true);
+      const compiled = fixture.nativeElement as HTMLElement;
+      expect(compiled.querySelector('a.import-btn')).toBeNull();
+      expect(compiled.querySelector('.import-btn.disabled')).not.toBeNull();
+      expect(compiled.querySelector('.reencode-progress')).not.toBeNull();
+
+      await vi.advanceTimersByTimeAsync(ImportComponent.REENCODE_POLL_INTERVAL_MS);
+      expect(importService.getReencodeStatus).toHaveBeenCalledWith('movie.mkv');
+      expect(component.reencodeProgressText('movie.mkv')).toBe('42%');
+
+      await vi.advanceTimersByTimeAsync(ImportComponent.REENCODE_POLL_INTERVAL_MS);
+      expect(component.isReencoding('movie.mkv')).toBe(false);
+      expect(toastService.showSuccess).toHaveBeenCalledWith('movie.mkv was re-encoded to movie-re-encoded.mp4.');
+      expect(component.files.map(file => file.title)).toEqual(['movie-re-encoded.mp4']);
+
+      // polling stops once the re-encode finished
+      await vi.advanceTimersByTimeAsync(ImportComponent.REENCODE_POLL_INTERVAL_MS * 3);
+      expect(importService.getReencodeStatus).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows the error when the re-encode fails and keeps the file', async () => {
+      const importService = getImportServiceMock();
+      const toastService = getToastServiceMock();
+      const fixture = await createComponent([createImportFileInfo({ name: 'movie.mkv' })]);
+      const component = fixture.componentInstance;
+      vi.useFakeTimers();
+
+      importService.reencode.mockReturnValue(of(createReencodeStatus()));
+      importService.getReencodeStatus.mockReturnValue(
+        of(createReencodeStatus({ state: 'Failed', error: 'ffmpeg exited with code 1.' }))
+      );
+
+      component.openReencodeModal(component.files[0]);
+      await component.confirmReencode();
+      await vi.advanceTimersByTimeAsync(ImportComponent.REENCODE_POLL_INTERVAL_MS);
+
+      expect(toastService.showError).toHaveBeenCalledWith('ffmpeg exited with code 1.');
+      expect(component.isReencoding('movie.mkv')).toBe(false);
+      expect(importService.files).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops polling when the status cannot be read', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const importService = getImportServiceMock();
+      const fixture = await createComponent([createImportFileInfo({ name: 'movie.mkv' })]);
+      const component = fixture.componentInstance;
+      vi.useFakeTimers();
+
+      importService.reencode.mockReturnValue(of(createReencodeStatus()));
+      importService.getReencodeStatus.mockReturnValue(throwError(() => new Error('gone')));
+
+      component.openReencodeModal(component.files[0]);
+      await component.confirmReencode();
+      await vi.advanceTimersByTimeAsync(ImportComponent.REENCODE_POLL_INTERVAL_MS * 3);
+
+      expect(importService.getReencodeStatus).toHaveBeenCalledTimes(1);
+      expect(component.isReencoding('movie.mkv')).toBe(false);
+      errorSpy.mockRestore();
+    });
+
+    it('does not start a re-encode when the start fails', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const importService = getImportServiceMock();
+      const fixture = await createComponent([createImportFileInfo({ name: 'movie.mkv' })]);
+      const component = fixture.componentInstance;
+
+      importService.reencode.mockReturnValue(throwError(() => new Error('conflict')));
+
+      component.openReencodeModal(component.files[0]);
+      await component.confirmReencode();
+
+      expect(component.isReencoding('movie.mkv')).toBe(false);
+      expect(importService.getReencodeStatus).not.toHaveBeenCalled();
+      errorSpy.mockRestore();
+    });
+
+    it('resumes polling re-encodes that are running when the files are loaded', async () => {
+      const importService = getImportServiceMock();
+      vi.useFakeTimers();
+      importService.getReencodeStatus.mockReturnValue(of(createReencodeStatus({ progress: 0.5 })));
+
+      const fixture = await createComponent([
+        createImportFileInfo({ name: 'movie.mkv', reencode: createReencodeStatus({ progress: 0.1 }) })
+      ]);
+      const component = fixture.componentInstance;
+
+      expect(component.isReencoding('movie.mkv')).toBe(true);
+      expect(component.reencodeProgressText('movie.mkv')).toBe('10%');
+
+      await vi.advanceTimersByTimeAsync(ImportComponent.REENCODE_POLL_INTERVAL_MS);
+      expect(importService.getReencodeStatus).toHaveBeenCalledWith('movie.mkv');
+      expect(component.reencodeProgressText('movie.mkv')).toBe('50%');
+      fixture.destroy();
+    });
   });
 });

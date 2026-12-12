@@ -80,12 +80,17 @@ export interface UpdateThumbnailRequest {
 export type ReencodeState = 'Running' | 'Succeeded' | 'Failed';
 
 export interface ReencodeStatus {
-  mediaId: string;
+  /** The media that is re-encoded, when re-encoding media. */
+  mediaId?: string;
+  /** The import file that is re-encoded, when re-encoding an import file. */
+  fileName?: string;
   state: ReencodeState;
   /** From 0 to 1, when ffmpeg reports it. */
   progress?: number;
   /** The media that replaced `mediaId` once the re-encode succeeded. */
   newMediaId?: string;
+  /** The import file written next to `fileName` once the re-encode succeeded. */
+  newFileName?: string;
   error?: string;
   startedOn: string;
   completedOn?: string;

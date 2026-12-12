@@ -37,13 +37,34 @@
             <tr>
               <td class="filename">{{file.title}}</td>
               <td class="action">
-                <a 
-                  class="import-btn"
-                  title="Import this file"
-                  [routerLink]="['/import', file.title]"
-                  [state]="{ mediaData: file }">
-                  <i class="fa-solid fa-upload"></i>
-                </a>
+                <div class="action-buttons">
+                  @if (isReencoding(file.title)) {
+                    <span class="import-btn disabled" title="The file is being re-encoded">
+                      <i class="fa-solid fa-upload"></i>
+                    </span>
+                    <span class="reencode-progress" title="Re-encoding this file">
+                      <i class="fa-solid fa-spinner fa-spin"></i>
+                      {{ reencodeProgressText(file.title) }}
+                    </span>
+                  } @else {
+                    <a
+                      class="import-btn"
+                      title="Import this file"
+                      [routerLink]="['/import', file.title]"
+                      [state]="{ mediaData: file }">
+                      <i class="fa-solid fa-upload"></i>
+                    </a>
+                    @if (canReencode(file)) {
+                      <button
+                        type="button"
+                        class="import-btn reencode-btn"
+                        title="Re-encode the file so it plays on all devices"
+                        (click)="openReencodeModal(file)">
+                        <i class="fa-solid fa-film"></i>
+                      </button>
+                    }
+                  }
+                </div>
               </td>
             </tr>
           }
@@ -59,3 +80,37 @@
     </div>
   }
 </div>
+
+@if (reencodeCandidate(); as file) {
+  <div class="modal-backdrop" (click)="onReencodeModalBackdropClick($event)">
+    <div class="modal-content" (click)="$event.stopPropagation()">
+      <div class="modal-header">
+        <h3>Re-encode File</h3>
+        <button class="close-button" (click)="closeReencodeModal()" title="Close">
+          <i class="fa-solid fa-times"></i>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <p class="modal-text">
+          <strong>{{ file.title }}</strong> will be re-encoded to an MP4 that plays on mobile devices. This can take a
+          long time for large files.
+        </p>
+        <p class="modal-text">
+          The result is saved as <strong>{{ reencodedFileName(file.title) }}</strong> and the original file is moved to
+          the deleted folder.
+        </p>
+
+        <div class="modal-footer">
+          <button type="button" class="modal-button cancel-modal-button" (click)="closeReencodeModal()">
+            Cancel
+          </button>
+          <button type="button" class="modal-button confirm-reencode-button" (click)="confirmReencode()">
+            <i class="fa-solid fa-film"></i>
+            Re-encode
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+}

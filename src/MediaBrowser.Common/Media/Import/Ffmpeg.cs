@@ -2,27 +2,51 @@ namespace MediaBrowser.Media.Import;
 
 public class Ffmpeg(ILogger<Ffmpeg> log, MediaConfig mediaConfig)
 {
+    /// <summary>
+    /// Runs ffprobe on the file without validating it for import (see <see cref="GetMediaInfo"/>),
+    /// e.g. to read a video that must be re-encoded before it can be imported.
+    /// </summary>
+    /// <returns>The ffprobe output, or <c>null</c> when ffprobe fails or finds no streams.</returns>
+    public async Task<FfprobeResponse?> Probe(string path, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var response = await RunFfprobe(path, cancellationToken);
+            return response.Streams is {Count: > 0} ? response : null;
+        }
+        catch (Exception error)
+        {
+            log.LogError(error, "Failed to probe {Path}", path);
+            return null;
+        }
+    }
+
+    static async Task<FfprobeResponse> RunFfprobe(string path, CancellationToken cancellationToken)
+    {
+        using var ffprobe = Process.Start(new ProcessStartInfo("ffprobe", [
+            "-v", "quiet",
+            "-print_format", "json",
+            "-show_format",
+            "-show_streams",
+            path
+        ])
+        {
+            RedirectStandardOutput = true
+        })!;
+
+        // Read before waiting: ffprobe blocks once the output pipe's buffer is full, so it would never exit
+        var json = await ffprobe.StandardOutput.ReadToEndAsync(cancellationToken);
+
+        await ffprobe.WaitForExitAsync(cancellationToken);
+
+        return JsonSerializer.Deserialize<FfprobeResponse>(json)!;
+    }
+
     public async Task<(FfprobeResponse response, string mime)?> GetMediaInfo(string path, CancellationToken cancellationToken = default)
     {
         try
         {
-            using var ffprobe = Process.Start(new ProcessStartInfo("ffprobe", [
-                "-v", "quiet",
-                "-print_format", "json",
-                "-show_format",
-                "-show_streams",
-                path
-            ])
-            {
-                RedirectStandardOutput = true
-            })!;
-
-            // Read before waiting: ffprobe blocks once the output pipe's buffer is full, so it would never exit
-            var json = await ffprobe.StandardOutput.ReadToEndAsync(cancellationToken);
-
-            await ffprobe.WaitForExitAsync(cancellationToken);
-
-            var response = JsonSerializer.Deserialize<FfprobeResponse>(json)!;
+            var response = await RunFfprobe(path, cancellationToken);
 
             if (IsIsoBmff(response.Format?.FormatName))
             {

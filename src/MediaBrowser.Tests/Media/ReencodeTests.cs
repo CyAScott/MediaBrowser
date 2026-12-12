@@ -186,6 +186,106 @@ public class ReencodeTests
         }
     }
 
+    static async Task<ReencodeStatus> WaitForImportReencode(ImportClient importClient, string name, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            using var response = await importClient.GetReencodeStatus(name);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK, "the status of a started re-encode is kept until it expires");
+            var status = response.Content.ShouldNotBeNull();
+            if (status.State != ReencodeState.Running)
+            {
+                return status;
+            }
+            await Task.Delay(100, cancellationToken);
+        }
+    }
+
+    [Test(Description = "Re-encoding an import file writes <name>-re-encoded.mp4 into the import directory and safe deletes the original.")]
+    public async Task ReencodeImportFile()
+    {
+        var (factory, client, _) = await Start();
+        await using var _ = factory;
+        using var __ = client;
+        var mediaConfig = factory.Services.GetRequiredService<MediaConfig>();
+        var importClient = new ImportClient(client);
+        var cancellationToken = factory.CancellationTokenSource.Token;
+
+        const string fileName = "import reencode.mp4";
+        const string newFileName = "import reencode-re-encoded.mp4";
+        var importFile = Path.Combine(mediaConfig.ImportDirectory!, fileName);
+        var newImportFile = Path.Combine(mediaConfig.ImportDirectory!, newFileName);
+        await Files.Mp4(importFile);
+        await Files.Image(Path.Combine(mediaConfig.ImportDirectory!, "import reencode.webp"));
+
+        using (var response = await importClient.Reencode("missing.mp4"))
+        {
+            response.StatusCode.ShouldBe(HttpStatusCode.NotFound, "the file is not in the import directory");
+        }
+        using (var response = await importClient.Reencode("import reencode.webp"))
+        {
+            response.StatusCode.ShouldBe(HttpStatusCode.NotAcceptable, "only videos can be re-encoded");
+        }
+        using (var response = await importClient.GetReencodeStatus(fileName))
+        {
+            response.StatusCode.ShouldBe(HttpStatusCode.NotFound, "the file has not been re-encoded yet");
+        }
+
+        using (var response = await importClient.Reencode(fileName))
+        {
+            response.StatusCode.ShouldBe(HttpStatusCode.Accepted, "the re-encode runs in the background");
+            var started = response.Content.ShouldNotBeNull();
+            started.FileName.ShouldBe(fileName, "the status is for the import file");
+            started.MediaId.ShouldBeNull("an import file is not media");
+        }
+
+        var status = await WaitForImportReencode(importClient, fileName, cancellationToken);
+        status.State.ShouldBe(ReencodeState.Succeeded, status.Error);
+        status.Progress.ShouldBe(1, "a finished re-encode is complete");
+        status.NewFileName.ShouldBe(newFileName, "-re-encoded is appended to the file name");
+
+        File.Exists(importFile).ShouldBeFalse("the original file is no longer in the import directory");
+        File.Exists(Path.Combine(mediaConfig.DeletedDirectory, fileName)).ShouldBeTrue("the original file is safe deleted");
+        File.Exists(newImportFile).ShouldBeTrue("the re-encoded file is in the import directory");
+        (await Ffmpeg.IsMoovAtEnd(newImportFile)).ShouldBe(false, "the new file is fast start");
+        var ffprobe = (await factory.Services.GetRequiredService<Ffmpeg>().GetMediaInfo(newImportFile))
+            .ShouldNotBeNull("the re-encoded file can be imported");
+        ffprobe.response.Streams.ShouldNotBeNull().ShouldContain(it => it.PixFmt == "yuv420p", "the yuv444p test video is re-encoded to yuv420p for iOS");
+
+        using (var response = await importClient.GetFiles())
+        {
+            var files = response.Content.ShouldNotBeNull();
+            files.ShouldNotContain(it => it.Name == fileName, "the original file was moved out of the import directory");
+            files.ShouldContain(it => it.Name == newFileName, "the re-encoded file is listed for import");
+        }
+
+        // The original is put back: its re-encoded file already exists, so it cannot be re-encoded again
+        await Files.Mp4(importFile);
+        using (var response = await importClient.Reencode(fileName))
+        {
+            response.StatusCode.ShouldBe(HttpStatusCode.Conflict, $"{newFileName} already exists");
+        }
+
+        // Once that file is gone it can be re-encoded again, and the original is safe deleted under another name
+        File.Delete(newImportFile);
+        using (var response = await importClient.Reencode(fileName))
+        {
+            response.StatusCode.ShouldBe(HttpStatusCode.Accepted, "the re-encode starts again");
+        }
+
+        using (var response = await importClient.GetFiles())
+        {
+            response.Content.ShouldNotBeNull().ShouldContain(it => it.Name == fileName && it.Reencode != null,
+                "the file list has the status of the file's re-encode");
+        }
+
+        status = await WaitForImportReencode(importClient, fileName, cancellationToken);
+        status.State.ShouldBe(ReencodeState.Succeeded, status.Error);
+        File.Exists(newImportFile).ShouldBeTrue("the re-encoded file is in the import directory again");
+        Directory.GetFiles(mediaConfig.DeletedDirectory, "import reencode-*.mp4")
+            .ShouldHaveSingleItem("the second original does not overwrite the first one in the deleted directory");
+    }
+
     [Test(Description = "A re-encode that runs longer than the TTL is stopped and the media is left as is.")]
     public async Task ReencodeExpires()
     {
