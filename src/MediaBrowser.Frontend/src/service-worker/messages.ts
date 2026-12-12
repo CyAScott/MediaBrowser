@@ -10,6 +10,25 @@ export interface StaticFilesUpdatedMessage {
   type: typeof STATIC_FILES_UPDATED;
 }
 
+/**
+ * Asks the worker to download every static file again. Sent with a MessagePort, on which the
+ * worker answers with a StaticFilesRefreshedMessage once it is done.
+ */
+export const REFRESH_STATIC_FILES = 'refresh-static-files';
+export const STATIC_FILES_REFRESHED = 'static-files-refreshed';
+
+export interface RefreshStaticFilesMessage {
+  type: typeof REFRESH_STATIC_FILES;
+}
+
+export interface StaticFilesRefreshedMessage {
+  type: typeof STATIC_FILES_REFRESHED;
+  ok: boolean;
+  /** Number of files downloaded, when the refresh succeeded. */
+  downloaded?: number;
+  error?: string;
+}
+
 // Offline downloads (see downloads.ts). App -> service worker:
 export const DOWNLOAD_MEDIA = 'download-media';
 export const REMOVE_DOWNLOAD = 'remove-download';
@@ -77,3 +96,19 @@ export type DownloadWorkerMessage =
   | DownloadProgressMessage
   | DownloadCompleteMessage
   | DownloadFailedMessage;
+
+/**
+ * Sets the origin API requests are sent to (null for the app's own origin). Sent with a
+ * MessagePort, on which the worker answers with an ApiOriginSetMessage once the origin is stored.
+ */
+export const SET_API_ORIGIN = 'set-api-origin';
+export const API_ORIGIN_SET = 'api-origin-set';
+
+export interface SetApiOriginMessage {
+  type: typeof SET_API_ORIGIN;
+  origin: string | null;
+}
+
+export interface ApiOriginSetMessage {
+  type: typeof API_ORIGIN_SET;
+}

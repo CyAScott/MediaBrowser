@@ -23,6 +23,11 @@
   gap: 0.5rem;
 }
 
+.tab-start {
+  display: flex;
+  flex-direction: column;
+}
+
 .tab-footer {
   display: flex;
   flex-direction: column;
@@ -163,9 +168,15 @@
     top: 0;
   }
 
+  .tab-start {
+    padding-top: 1rem;
+  }
+
+  /* Fills the space so the footer stays at the bottom; the top padding matches the gap. */
   .tab-list {
+    flex: 1;
     flex-direction: column;
-    padding: 1rem 0;
+    padding: 0.5rem 0 1rem;
     gap: 0.5rem;
   }
 
@@ -222,6 +233,14 @@
     justify-content: space-evenly;
   }
 
+  /* Mirrors the footer: search on the left edge, separated by a divider. */
+  .tab-start {
+    flex-direction: row;
+    padding: 0.5rem 1rem 0.5rem 0;
+    border-right: 1px solid var(--fg3);
+    margin-right: 1rem;
+  }
+
   .tab-footer {
     flex-direction: row;
     padding: 0.5rem 0;
@@ -258,5 +277,16 @@
 
   .dropdown-menu.show {
     transform: translateX(-50%) translateY(0);
+  }
+
+  /* The rightmost menu opens leftwards so it stays on screen. */
+  .dropdown-menu.align-end {
+    left: auto;
+    right: 0;
+    transform: translateY(10px);
+  }
+
+  .dropdown-menu.align-end.show {
+    transform: translateY(0);
   }
 }

@@ -52,4 +52,8 @@ public record ImportFileInfo
 
     [JsonPropertyName("url")]
     public required string Url { get; init; }
+
+    /// <summary>The status of the file's re-encode, if it was re-encoded recently.</summary>
+    [JsonPropertyName("reencode"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ReencodeStatus? Reencode { get; init; }
 }

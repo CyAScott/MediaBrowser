@@ -327,11 +327,12 @@ export class MediaEditorComponent implements OnInit {
     this.closeReencodeModal();
 
     try {
-      const status = await firstValueFrom(this.mediaService.reencode(this.mediaId));
+      const mediaId = this.mediaId;
+      const status = await firstValueFrom(this.mediaService.reencode(mediaId));
       this.reencodeStatus.set(status);
 
       if (status.state === 'Running') {
-        this.pollReencode(status.mediaId);
+        this.pollReencode(status.mediaId ?? mediaId);
       } else {
         await this.onReencodeFinished(status);
       }

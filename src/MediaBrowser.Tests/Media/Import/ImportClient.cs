@@ -25,4 +25,13 @@ public class ImportClient(HttpClient client)
 
     public Task<HttpResponseMessage<MediaReadModel>> Import(string name, ImportMediaRequest request) =>
         client.PostAsync<MediaReadModel, ImportMediaRequest>($"/api/import/file/{HttpUtility.UrlPathEncode(name)}", request);
+
+    public async Task<HttpResponseMessage<ReencodeStatus>> Reencode(string name)
+    {
+        var message = await client.PostAsync($"/api/import/file/{HttpUtility.UrlPathEncode(name)}/reencode", null);
+        return new(message, message.IsSuccessStatusCode ? await message.Content.ReadFromJsonAsync<ReencodeStatus>() : null);
+    }
+
+    public Task<HttpResponseMessage<ReencodeStatus>> GetReencodeStatus(string name) =>
+        client.GetAsync<ReencodeStatus>($"/api/import/file/{HttpUtility.UrlPathEncode(name)}/reencode");
 }

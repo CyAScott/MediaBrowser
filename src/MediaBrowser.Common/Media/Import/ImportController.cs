@@ -1,7 +1,8 @@
 namespace MediaBrowser.Media.Import;
 
 [ApiController, Route("api/[controller]")]
-public class ImportController(Ffmpeg ffmpeg, MediaConfig mediaConfig, MediaDbContext context, Nfo nfo) : ControllerBase
+public class ImportController(Ffmpeg ffmpeg, MediaConfig mediaConfig, MediaDbContext context, Nfo nfo, ReencodeService reencodeService)
+    : ControllerBase
 {
     static readonly char[] _invalidFileNameChars = Path
         .GetInvalidFileNameChars()
@@ -42,6 +43,7 @@ public class ImportController(Ffmpeg ffmpeg, MediaConfig mediaConfig, MediaDbCon
             : Directory.GetFiles(mediaConfig.ImportDirectory!, "*.*", SearchOption.TopDirectoryOnly)
                 .Select(path => ImportFileInfo.Create(mediaConfig, path))
                 .OfType<ImportFileInfo>()
+                .Select(it => it with {Reencode = reencodeService.GetImportStatus(it.Name)})
                 .OrderBy(it => it.Name)
                 .ToList();
 
@@ -76,6 +78,12 @@ public class ImportController(Ffmpeg ffmpeg, MediaConfig mediaConfig, MediaDbCon
         if (!mediaConfig.TryToGetFile(name, out var file))
         {
             return NotFound();
+        }
+
+        // The re-encode moves the file into the deleted directory once it is done
+        if (IsReencoding(name))
+        {
+            return StatusCode(StatusCodes.Status409Conflict);
         }
 
         var cast = request.Cast.Distinct().ToList();
@@ -147,4 +155,40 @@ public class ImportController(Ffmpeg ffmpeg, MediaConfig mediaConfig, MediaDbCon
 
         return media.ToReadModel(mediaConfig);
     }
+
+    /// <summary>
+    /// Starts re-encoding a video in the import directory so it plays on iOS devices (see <see cref="ReencodeService"/>)
+    /// and returns its status. The result is written next to it as <c>&lt;name&gt;-re-encoded.mp4</c> and the original
+    /// file is moved into the deleted directory. When the file is already being re-encoded, the status of that
+    /// re-encode is returned instead. Poll <see cref="GetReencodeStatus"/> until the state is no longer <c>Running</c>.
+    /// </summary>
+    [HttpPost("file/{name}/reencode")]
+    public ActionResult<ReencodeStatus> Reencode(string name)
+    {
+        if (!mediaConfig.TryToGetFile(name, out var file))
+        {
+            return NotFound();
+        }
+
+        if (!file.Extension.Mime.StartsWith("video/", StringComparison.InvariantCulture))
+        {
+            return StatusCode(StatusCodes.Status406NotAcceptable);
+        }
+
+        if (!IsReencoding(name)
+            && System.IO.File.Exists(Path.Combine(mediaConfig.ImportDirectory!, ReencodeService.ImportReencodeFileName(name))))
+        {
+            return StatusCode(StatusCodes.Status409Conflict);
+        }
+
+        var status = reencodeService.StartImport(name);
+
+        return AcceptedAtAction(nameof(GetReencodeStatus), new {name}, status);
+    }
+
+    [HttpGet("file/{name}/reencode")]
+    public ActionResult<ReencodeStatus> GetReencodeStatus(string name) =>
+        reencodeService.GetImportStatus(name) is { } status ? status : NotFound();
+
+    bool IsReencoding(string name) => reencodeService.GetImportStatus(name)?.State == ReencodeState.Running;
 }

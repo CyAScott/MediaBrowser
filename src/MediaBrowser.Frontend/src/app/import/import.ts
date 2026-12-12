@@ -1,19 +1,37 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectorRef, Component, inject, OnInit } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Component,
+  DestroyRef,
+  inject,
+  OnInit,
+  signal
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterModule } from '@angular/router';
 import { ImportFileInfo, ImportService } from '../services/import.service';
-import { firstValueFrom } from 'rxjs';
-import { MediaReadModel } from '../services';
+import { exhaustMap, firstValueFrom, Subscription, takeWhile, timer } from 'rxjs';
+import { MediaReadModel, ReencodeStatus, ToastService } from '../services';
 
 @Component({
   selector: 'app-import',
   imports: [CommonModule, RouterModule],
   templateUrl: './import.html',
-  styleUrls: ['./import.css']
+  styleUrls: ['./import.css'],
+  changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class ImportComponent implements OnInit {
+  /** How often the status of a running re-encode is polled. */
+  static readonly REENCODE_POLL_INTERVAL_MS = 2000;
+  /** Appended to the name of a re-encoded file, before its extension (matches the API). */
+  static readonly REENCODE_SUFFIX = '-re-encoded';
+
   private cdr = inject(ChangeDetectorRef);
+  private destroyRef = inject(DestroyRef);
   private importService = inject(ImportService);
+  private toastService = inject(ToastService);
+  private reencodePolls = new Map<string, Subscription>();
   private readonly allowedExtensions = new Set([
     '.aac',
     '.adts',
@@ -62,6 +80,16 @@ export class ImportComponent implements OnInit {
   isDragOver = false;
   isUploading = false;
   uploadError: string | null = null;
+  /** The file the re-encode confirmation is open for. */
+  reencodeCandidate = signal<MediaReadModel | null>(null);
+  /** Running re-encodes, by file name. */
+  reencodeStatuses = signal<ReadonlyMap<string, ReencodeStatus>>(new Map());
+
+  /** The name the API gives a re-encoded file: `movie.mkv` becomes `movie-re-encoded.mp4`. */
+  static reencodedFileName(name: string): string {
+    const lastDot = name.lastIndexOf('.');
+    return `${lastDot > 0 ? name.slice(0, lastDot) : name}${ImportComponent.REENCODE_SUFFIX}.mp4`;
+  }
 
   static convertToMediaReadModel(file: ImportFileInfo): MediaReadModel {
     return {
@@ -93,6 +121,14 @@ export class ImportComponent implements OnInit {
     try {
       const files = await firstValueFrom(this.importService.files());
       this.files = files.map(ImportComponent.convertToMediaReadModel);
+
+      // Resume following re-encodes that were started before the page was (re)loaded
+      for (const file of files) {
+        if (file.reencode?.state === 'Running') {
+          this.setReencodeStatus(file.name, file.reencode);
+          this.pollReencode(file.name);
+        }
+      }
     } catch (error) {
       console.error('Error scanning directory:', error);
       this.files = [];
@@ -169,6 +205,119 @@ export class ImportComponent implements OnInit {
 
     const extension = file.name.slice(lastDot).toLowerCase();
     return this.allowedExtensions.has(extension);
+  }
+
+  reencodedFileName(name: string): string {
+    return ImportComponent.reencodedFileName(name);
+  }
+
+  /** Only videos can be re-encoded. */
+  canReencode(file: MediaReadModel): boolean {
+    return file.mime.startsWith('video/');
+  }
+
+  isReencoding(name: string): boolean {
+    return this.reencodeStatuses().get(name)?.state === 'Running';
+  }
+
+  reencodeProgressText(name: string): string {
+    const progress = this.reencodeStatuses().get(name)?.progress;
+    return typeof progress === 'number' ? `${Math.floor(progress * 100)}%` : '';
+  }
+
+  openReencodeModal(file: MediaReadModel): void {
+    this.reencodeCandidate.set(file);
+  }
+
+  closeReencodeModal(): void {
+    this.reencodeCandidate.set(null);
+  }
+
+  onReencodeModalBackdropClick(event: Event): void {
+    if (event.target === event.currentTarget) {
+      this.closeReencodeModal();
+    }
+  }
+
+  /**
+   * Starts the re-encode (the API returns the running one if it was already started) and polls its status until it
+   * finishes.
+   */
+  async confirmReencode(): Promise<void> {
+    const file = this.reencodeCandidate();
+    if (!file || !this.canReencode(file)) {
+      return;
+    }
+
+    this.closeReencodeModal();
+    const name = file.title;
+
+    try {
+      const status = await firstValueFrom(this.importService.reencode(name));
+
+      if (status.state === 'Running') {
+        this.setReencodeStatus(name, status);
+        this.pollReencode(name);
+      } else {
+        await this.onReencodeFinished(name, status);
+      }
+    } catch (error) {
+      console.error('Error starting re-encode:', error);
+    }
+  }
+
+  private setReencodeStatus(name: string, status: ReencodeStatus | null): void {
+    this.reencodeStatuses.update(statuses => {
+      const next = new Map(statuses);
+      if (status) {
+        next.set(name, status);
+      } else {
+        next.delete(name);
+      }
+      return next;
+    });
+  }
+
+  private pollReencode(name: string): void {
+    if (this.reencodePolls.has(name)) {
+      return;
+    }
+
+    const subscription = timer(ImportComponent.REENCODE_POLL_INTERVAL_MS, ImportComponent.REENCODE_POLL_INTERVAL_MS)
+      .pipe(
+        exhaustMap(() => this.importService.getReencodeStatus(name)),
+        takeWhile(status => status.state === 'Running', true),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe({
+        next: status => {
+          if (status.state === 'Running') {
+            this.setReencodeStatus(name, status);
+          } else {
+            this.reencodePolls.delete(name);
+            void this.onReencodeFinished(name, status);
+          }
+        },
+        error: error => {
+          // The API service already shows the error
+          console.error('Error polling re-encode status:', error);
+          this.reencodePolls.delete(name);
+          this.setReencodeStatus(name, null);
+        }
+      });
+    this.reencodePolls.set(name, subscription);
+  }
+
+  private async onReencodeFinished(name: string, status: ReencodeStatus): Promise<void> {
+    this.setReencodeStatus(name, null);
+
+    if (status.state === 'Failed' || !status.newFileName) {
+      this.toastService.showError(status.error ?? 'The re-encode failed.');
+      return;
+    }
+
+    this.toastService.showSuccess(`${name} was re-encoded to ${status.newFileName}.`);
+    await this.scanDirectory();
   }
 
   ngOnInit(): Promise<void> {

@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
 import { ApiService } from './api.service';
-import { MediaReadModel, UpdateMediaRequest } from './media.service';
+import { MediaReadModel, ReencodeStatus, UpdateMediaRequest } from './media.service';
 
 export interface ImportFileInfo {
   createdOn: Date;
@@ -12,6 +12,8 @@ export interface ImportFileInfo {
   size: number;
   updatedOn: Date;
   url: string;
+  /** The status of the file's re-encode, if it was re-encoded recently. */
+  reencode?: ReencodeStatus;
 }
 
 export interface ImportMediaRequest extends UpdateMediaRequest {
@@ -41,5 +43,17 @@ export class ImportService {
 
   import(name: string, request: ImportMediaRequest): Observable<MediaReadModel> {
     return this.apiService.post<MediaReadModel>(`/import/file/${encodeURIComponent(name)}`, request);
+  }
+
+  /**
+   * Starts re-encoding a video in the import directory into `<name>-re-encoded.mp4` (the original is moved to the
+   * deleted directory), or returns the status of the re-encode already running.
+   */
+  reencode(name: string): Observable<ReencodeStatus> {
+    return this.apiService.post<ReencodeStatus>(`/import/file/${encodeURIComponent(name)}/reencode`, null);
+  }
+
+  getReencodeStatus(name: string): Observable<ReencodeStatus> {
+    return this.apiService.get<ReencodeStatus>(`/import/file/${encodeURIComponent(name)}/reencode`);
   }
 }

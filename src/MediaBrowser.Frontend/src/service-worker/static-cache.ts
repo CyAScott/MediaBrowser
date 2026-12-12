@@ -187,11 +187,28 @@ export class StaticCache {
 
   /** Checks the manifest for changes; concurrent calls share the same check. */
   sync(): Promise<SyncResult> {
-    this.syncing ??= this.runSync().finally(() => (this.syncing = null));
+    this.syncing ??= this.runSync(false).finally(() => (this.syncing = null));
     return this.syncing;
   }
 
-  private async runSync(): Promise<SyncResult> {
+  /**
+   * Downloads the manifest and every file in it again, even when nothing changed, replacing the
+   * cached copies. Waits for a check that is already running instead of sharing it.
+   */
+  refresh(): Promise<SyncResult> {
+    const previous = this.syncing?.catch(() => null) ?? Promise.resolve(null);
+    const refreshing: Promise<SyncResult> = previous
+      .then(() => this.runSync(true))
+      .finally(() => {
+        if (this.syncing === refreshing) {
+          this.syncing = null;
+        }
+      });
+    this.syncing = refreshing;
+    return refreshing;
+  }
+
+  private async runSync(force: boolean): Promise<SyncResult> {
     const { store } = this.deps;
     const [current, refCounts, lastModified] = await Promise.all([
       store.getRoutes(),
@@ -200,7 +217,7 @@ export class StaticCache {
     ]);
 
     const headers: Record<string, string> = {};
-    if (lastModified && current.size > 0) {
+    if (!force && lastModified && current.size > 0) {
       headers['If-Modified-Since'] = lastModified;
     }
     const response = await this.deps.fetch(new URL(MANIFEST_ROUTE, this.deps.scope).href, {
@@ -216,6 +233,14 @@ export class StaticCache {
 
     const next = parseManifest(await response.text());
     const plan = planSync(current, refCounts, next);
+    if (force) {
+      // Re-download every file, not only the new ones.
+      next.forEach((md5, route) => {
+        if (!plan.download.has(md5)) {
+          plan.download.set(md5, route);
+        }
+      });
+    }
     const cache = await this.deps.openCache();
 
     // Download before committing so the store never references a file that is not cached. If a
