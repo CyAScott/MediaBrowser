@@ -47,7 +47,9 @@ docker run -d -p 5050:5050 --name mediabrowser-test mediabrowser
 
 The best way to configure the service is through environment variables. Here are the variables:
 
+* `cookies__domain` (string) - optional domain for the authentication cookie. Set it to a parent domain (i.e. `example.com`) to share the cookie with all of its subdomains (i.e. `media.example.com` and `app.example.com`). The default is empty, which makes the cookie host-only.
 * `cookies__secure` (boolean) - set to true when the cookie should only be set to "secure" (meaning https only cookie). The default is true.
+* `cors__allowedOrigins` (string) - comma separated list of origins allowed to call the API from browser JavaScript (i.e. `https://app.example.com,https://other.example.org`). Wildcard subdomains are supported (i.e. `https://*.example.com`). Credentials (cookies) are allowed for these origins. The default is empty, which disables cross-origin requests.
 * `db__migrateOnBoot` (boolean) - set to true to automatically update the DB schema on boot. The default is true.
 * `db__type` (enum / string) - the type of DB: `mySql`, `postgres`, `sqlite`, and `sqlServer`. The default is `sqlite`.
 * `db__mySqlConnectionString` (string) - required if `db__type` is `mySql`.

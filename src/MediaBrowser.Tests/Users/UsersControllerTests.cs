@@ -153,6 +153,69 @@ public class UsersControllerTests
         }
     }
 
+    [Test(Description = "Test that the auth cookie uses the configured cookie domain on login and logout.")]
+    public async Task CookieDomainTest()
+    {
+        const string cookieDomain = "example.com";
+        await using var factory = new MediaBrowserWebApplicationFactory();
+        factory.ConfigurationFiles.Add(new()
+        {
+            {
+                "cookies", new JsonObject
+                {
+                    {"domain", cookieDomain}
+                }
+            }
+        });
+        await factory.StartServerAsync();
+
+        using var client = factory.CreateClient(new() { HandleCookies = false });
+        client.DefaultRequestHeaders.Authorization = new("Bearer", factory.GetJwtForTestUser());
+        var usersClient = new UsersClient(client);
+        var user = await AddTestUser(usersClient);
+
+        var loginResponse = await usersClient.Login(new()
+        {
+            Username = user.Username,
+            Password = _validPassword
+        });
+        await loginResponse.EnsureSuccessStatusCode();
+        GetCookieDomain(loginResponse.Headers).ShouldBe(cookieDomain, "The login cookie should use the configured domain.");
+
+        var logoutResponse = await usersClient.Logout(factory.GetJwtForTestUser(user));
+        logoutResponse.EnsureSuccessStatusCode();
+        GetCookieDomain(logoutResponse.Headers).ShouldBe(cookieDomain, "The logout cookie should use the configured domain so it clears the shared cookie.");
+    }
+
+    [Test(Description = "Test that the auth cookie is host-only when no cookie domain is configured.")]
+    public async Task NoCookieDomainTest()
+    {
+        await using var factory = new MediaBrowserWebApplicationFactory();
+        await factory.StartServerAsync();
+
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", factory.GetJwtForTestUser());
+        var usersClient = new UsersClient(client);
+        var user = await AddTestUser(usersClient);
+
+        var loginResponse = await usersClient.Login(new()
+        {
+            Username = user.Username,
+            Password = _validPassword
+        });
+        await loginResponse.EnsureSuccessStatusCode();
+        GetCookieDomain(loginResponse.Headers).ShouldBeNull("The cookie should be host-only when cookies:domain is not set.");
+    }
+
+    static string? GetCookieDomain(HttpResponseHeaders header)
+    {
+        header.TryGetValues(HeaderNames.SetCookie, out var cookies).ShouldBeTrue();
+        var cookie = cookies.ShouldNotBeNull().SingleOrDefault(c => c.StartsWith(JwtCookieMiddleware.CookieName, StringComparison.Ordinal)).ShouldNotBeNull();
+        return cookie.Split(';', StringSplitOptions.TrimEntries)
+            .SingleOrDefault(p => p.StartsWith("domain=", StringComparison.OrdinalIgnoreCase))
+            ?.Split('=', 2)[1];
+    }
+
     (string Jwt, DateTimeOffset ExpiresOn) GetCookie(HttpResponseHeaders header)
     {
         header.TryGetValues(HeaderNames.SetCookie, out var cookies).ShouldBeTrue();

@@ -18,6 +18,7 @@ public class Installer
             .ConfigureServices((context, services) =>
                 MediaInstaller.ConfigureServices(context, services, connection))
             .ConfigureServices(ImportInstaller.ConfigureServices)
+            .ConfigureServices(CorsInstaller.ConfigureServices)
             .ConfigureServices(UserInstaller.ConfigureServices)
             .ConfigureWebHostDefaults(webBuilder => webBuilder.Configure(app => ConfigureApp(app, version)));
 
@@ -79,6 +80,7 @@ public class Installer
             c.RoutePrefix = "swagger";
         });
 
+        CorsInstaller.ConfigureApp(app);
         UserInstaller.ConfigureApp(app);
 
         app.UseEndpoints(endpoints =>

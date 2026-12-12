@@ -10,4 +10,9 @@ public class UserConfig(IConfiguration configuration)
     public string? InitialUsername { get; } = configuration["initial:userName"];
     public string? InitialPassword { get; } = configuration["initial:password"];
     public bool UseSecureCookies { get; } = bool.Parse(configuration["cookies:secure"] ?? "true");
+    /// <summary>
+    /// Optional domain for the auth cookie (e.g. <c>example.com</c>) so it is shared with all subdomains.
+    /// When empty the cookie is host-only.
+    /// </summary>
+    public string? CookieDomain { get; } = string.IsNullOrWhiteSpace(configuration["cookies:domain"]) ? null : configuration["cookies:domain"]!.Trim();
 }

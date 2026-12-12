@@ -26,6 +26,7 @@ global using MediaBrowser.Media.Genres;
 global using MediaBrowser.Media.Import;
 global using MediaBrowser.Media.Producers;
 global using MediaBrowser.Media.Writers;
+global using MediaBrowser.Network;
 global using MediaBrowser.Users;
 global using Microsoft.AspNetCore.Authentication.JwtBearer;
 global using Microsoft.AspNetCore.Authorization;

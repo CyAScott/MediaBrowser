@@ -27,6 +27,7 @@ public class UsersController(UserConfig userConfig, MediaDbContext context) : Co
             HttpOnly = false,
             Expires = expires,
             Secure = userConfig.UseSecureCookies,
+            Domain = userConfig.CookieDomain,
             SameSite = SameSiteMode.Strict
         });
     }
@@ -39,6 +40,7 @@ public class UsersController(UserConfig userConfig, MediaDbContext context) : Co
             HttpOnly = false,
             Expires = DateTime.UtcNow.AddDays(-1),
             Secure = userConfig.UseSecureCookies,
+            Domain = userConfig.CookieDomain,
             SameSite = SameSiteMode.Strict
         });
         return Ok();
