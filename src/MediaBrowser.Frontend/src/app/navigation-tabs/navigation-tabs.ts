@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/cor
 import { Router, RouterModule } from '@angular/router';
 import { UsersService } from '../services/users.service';
 import { DownloadService } from '../services/download.service';
+import { ApiOriginService } from '../services/api-origin.service';
 import { firstValueFrom } from 'rxjs';
 import { SearchQueryParams } from '../search/search-query-params';
 
@@ -22,6 +23,7 @@ export class NavigationTabsComponent {
   private router = inject(Router);
   protected usersService = inject(UsersService);
   private downloadService = inject(DownloadService);
+  private apiOriginService = inject(ApiOriginService);
 
   defaultSort = SearchQueryParams.DEFAULT_SORT;
   /** The open mobile dropdown, if any. Only one is open at a time. */
@@ -35,7 +37,12 @@ export class NavigationTabsComponent {
     this.closeDropdown();
     // Downloads belong to the signed-in user, so remove them before signing out.
     await this.downloadService.clear();
-    await firstValueFrom(this.usersService.logout());
+    try {
+      await firstValueFrom(this.usersService.logout());
+    } finally {
+      // The selected API domain belongs to the session; the next login uses the current host.
+      await this.apiOriginService.clear();
+    }
     this.router.navigate(['/login']);
   }
 

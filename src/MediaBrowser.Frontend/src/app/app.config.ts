@@ -11,6 +11,7 @@ import { provideHttpClient, withInterceptorsFromDi } from '@angular/common/http'
 
 import { routes } from './app.routes';
 import { ServiceWorkerService } from './services/service-worker.service';
+import { ApiOriginService } from './services/api-origin.service';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -21,7 +22,10 @@ export const appConfig: ApplicationConfig = {
     // The service worker is only built by `npm run build`, so skip it for `ng serve`.
     provideAppInitializer(() => {
       if (!isDevMode()) {
-        void inject(ServiceWorkerService).register();
+        const apiOriginService = inject(ApiOriginService);
+        void inject(ServiceWorkerService)
+          .register()
+          .then(() => apiOriginService.sync());
       }
     }),
   ],

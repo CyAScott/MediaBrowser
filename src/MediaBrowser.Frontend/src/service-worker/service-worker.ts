@@ -1,5 +1,7 @@
 /// <reference lib="webworker" />
 // Entry point of the service worker, bundled to `sw.js` by scripts/build-service-worker.mjs.
+import { ApiOrigin } from './api-origin';
+import { IdbApiOriginStore } from './api-origin-store';
 import { DOWNLOADS_CACHE_NAME, MediaDownloads } from './downloads';
 import { IdbDownloadStore } from './downloads-store';
 import { IdbStaticCacheStore } from './idb-store';
@@ -14,6 +16,10 @@ import {
   REFRESH_STATIC_FILES,
   REMOVE_DOWNLOAD,
   RemoveDownloadMessage,
+  SET_API_ORIGIN,
+  SetApiOriginMessage,
+  ApiOriginSetMessage,
+  API_ORIGIN_SET,
   STATIC_FILES_REFRESHED,
   STATIC_FILES_UPDATED,
   StaticFilesRefreshedMessage,
@@ -22,6 +28,13 @@ import {
 import { CACHE_NAME, StaticCache, SyncResult } from './static-cache';
 
 declare const self: ServiceWorkerGlobalScope;
+
+// API requests, including downloads, go to the origin selected in the app (see api-origin.ts).
+const apiOrigin = new ApiOrigin({
+  fetch: (input, init) => fetch(input, init),
+  store: new IdbApiOriginStore(indexedDB),
+  scope: self.registration.scope,
+});
 
 const staticCache = new StaticCache({
   fetch: (input, init) => fetch(input, init),
@@ -39,7 +52,7 @@ async function broadcast(
 }
 
 const downloads = new MediaDownloads({
-  fetch: (input, init) => fetch(input, init),
+  fetch: apiOrigin.fetch,
   openCache: () => caches.open(DOWNLOADS_CACHE_NAME),
   deleteCache: () => caches.delete(DOWNLOADS_CACHE_NAME),
   store: new IdbDownloadStore(indexedDB),
@@ -80,6 +93,16 @@ async function refresh(reply: MessagePort | undefined): Promise<void> {
   reply?.postMessage(message);
 }
 
+async function setApiOrigin(origin: string | null, reply: MessagePort | undefined): Promise<void> {
+  try {
+    await apiOrigin.set(origin);
+  } catch (error) {
+    console.warn('Storing the API origin failed', error);
+  }
+  const message: ApiOriginSetMessage = { type: API_ORIGIN_SET };
+  reply?.postMessage(message);
+}
+
 async function notifyUpdated(result: SyncResult | null): Promise<void> {
   if (result?.status !== 'updated' || result.firstSync) {
     return;
@@ -104,6 +127,9 @@ self.addEventListener('message', (event) => {
       break;
     case REFRESH_STATIC_FILES:
       event.waitUntil(refresh(event.ports[0]));
+      break;
+    case SET_API_ORIGIN:
+      event.waitUntil(setApiOrigin((data as SetApiOriginMessage).origin, event.ports[0]));
       break;
     case DOWNLOAD_MEDIA:
       // waitUntil keeps the worker alive for the whole download.
@@ -138,7 +164,7 @@ self.addEventListener('fetch', (event) => {
           console.warn('Download cache lookup failed', error);
           return null;
         })
-        .then((response) => response ?? fetch(request)),
+        .then((response) => response ?? apiOrigin.fetch(request)),
     );
     return;
   }
@@ -146,6 +172,11 @@ self.addEventListener('fetch', (event) => {
   const recordId = downloads.recordIdFor(request);
   if (recordId) {
     event.respondWith(downloads.respondRecord(request, recordId));
+    return;
+  }
+
+  if (apiOrigin.intercepts(request)) {
+    event.respondWith(apiOrigin.fetch(request));
     return;
   }
 

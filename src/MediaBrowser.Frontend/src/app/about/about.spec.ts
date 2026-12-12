@@ -1,8 +1,11 @@
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Observable, of, throwError } from 'rxjs';
 import { AboutComponent, RELOAD_PAGE } from './about';
 import { VersionReadModel, VersionService } from '../services/version.service';
 import { ServiceWorkerService, StaticFilesRefreshResult } from '../services/service-worker.service';
+import { CorsService } from '../services/cors.service';
+import { ApiOriginService } from '../services/api-origin.service';
 
 describe('AboutComponent', () => {
   const reload = vi.fn();
@@ -10,11 +13,23 @@ describe('AboutComponent', () => {
     refreshStaticFiles: vi.fn<() => Promise<StaticFilesRefreshResult>>(),
   };
 
-  function create(version: Observable<VersionReadModel>) {
+  const CURRENT = 'https://media.example.com';
+  const apiOrigin = {
+    currentOrigin: CURRENT,
+    selected: signal<string | null>(null),
+    select: vi.fn(async (origin: string | null) => apiOrigin.selected.set(origin)),
+  };
+
+  function create(
+    version: Observable<VersionReadModel>,
+    origins: Observable<string[]> = of([]),
+  ) {
     TestBed.configureTestingModule({
       imports: [AboutComponent],
       providers: [
         { provide: VersionService, useValue: { getVersion: () => version } },
+        { provide: CorsService, useValue: { getOrigins: () => origins } },
+        { provide: ApiOriginService, useValue: apiOrigin },
         { provide: ServiceWorkerService, useValue: serviceWorker },
         { provide: RELOAD_PAGE, useValue: reload },
       ],
@@ -30,6 +45,8 @@ describe('AboutComponent', () => {
   beforeEach(() => {
     reload.mockReset();
     serviceWorker.refreshStaticFiles.mockReset();
+    apiOrigin.selected.set(null);
+    apiOrigin.select.mockClear();
   });
 
   afterEach(() => TestBed.resetTestingModule());
@@ -80,5 +97,59 @@ describe('AboutComponent', () => {
     expect(reload).not.toHaveBeenCalled();
     expect(element(fixture, '.refresh-error')?.textContent).toContain('HTTP 500');
     expect((element(fixture, '.refresh-btn') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  describe('API domain', () => {
+    const VERSION = of({ version: '1.2.3', informationalVersion: '1.2.3' });
+    const select = (fixture: { nativeElement: HTMLElement }) =>
+      element(fixture, '#api-origin') as HTMLSelectElement;
+    const options = (fixture: { nativeElement: HTMLElement }) =>
+      Array.from(select(fixture).options).map((o) => o.value);
+
+    it('lists the current host and the configured origins, without wildcards or this host', () => {
+      const fixture = create(
+        VERSION,
+        of(['https://a.example.com', 'https://*.example.com', CURRENT, 'https://b.example.org']),
+      );
+
+      expect(options(fixture)).toEqual(['', 'https://a.example.com', 'https://b.example.org']);
+      expect(select(fixture).options[0].textContent).toContain(CURRENT);
+      expect(select(fixture).value).toBe('');
+    });
+
+    it('shows the stored selection, even when it is no longer configured', () => {
+      apiOrigin.selected.set('https://old.example.com');
+      const fixture = create(VERSION, of(['https://a.example.com']));
+
+      expect(options(fixture)).toEqual(['', 'https://a.example.com', 'https://old.example.com']);
+      expect(select(fixture).value).toBe('https://old.example.com');
+    });
+
+    it('only offers the current host when the origins cannot be loaded', () => {
+      const fixture = create(VERSION, throwError(() => new Error('offline')));
+
+      expect(options(fixture)).toEqual(['']);
+    });
+
+    it('selects an origin', async () => {
+      const fixture = create(VERSION, of(['https://a.example.com']));
+
+      select(fixture).value = 'https://a.example.com';
+      select(fixture).dispatchEvent(new Event('change'));
+      await fixture.whenStable();
+
+      expect(apiOrigin.select).toHaveBeenCalledWith('https://a.example.com');
+    });
+
+    it('selects the current host by clearing the selection', async () => {
+      apiOrigin.selected.set('https://a.example.com');
+      const fixture = create(VERSION, of(['https://a.example.com']));
+
+      select(fixture).value = '';
+      select(fixture).dispatchEvent(new Event('change'));
+      await fixture.whenStable();
+
+      expect(apiOrigin.select).toHaveBeenCalledWith(null);
+    });
   });
 });

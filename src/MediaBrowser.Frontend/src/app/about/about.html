@@ -20,6 +20,28 @@
     </dd>
   </dl>
 
+  <div class="origin-section">
+    <label for="api-origin">API domain</label>
+    <p>Choose the server that handles requests. The setting is cleared when you log out.</p>
+    @if (originsLoading()) {
+      <i class="fa-solid fa-spinner fa-spin"></i>
+    } @else {
+      <select
+        id="api-origin"
+        class="origin-select"
+        [disabled]="savingOrigin()"
+        (change)="selectOrigin($event)"
+      >
+        <option value="" [selected]="!selectedOrigin()">
+          Current host ({{ currentOrigin }})
+        </option>
+        @for (origin of selectableOrigins(); track origin) {
+          <option [value]="origin" [selected]="origin === selectedOrigin()">{{ origin }}</option>
+        }
+      </select>
+    }
+  </div>
+
   <div class="refresh-section">
     <p>Download the latest app files and reload the page.</p>
     <button type="button" class="refresh-btn" [disabled]="refreshing()" (click)="refresh()">

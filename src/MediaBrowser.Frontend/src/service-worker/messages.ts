@@ -96,3 +96,19 @@ export type DownloadWorkerMessage =
   | DownloadProgressMessage
   | DownloadCompleteMessage
   | DownloadFailedMessage;
+
+/**
+ * Sets the origin API requests are sent to (null for the app's own origin). Sent with a
+ * MessagePort, on which the worker answers with an ApiOriginSetMessage once the origin is stored.
+ */
+export const SET_API_ORIGIN = 'set-api-origin';
+export const API_ORIGIN_SET = 'api-origin-set';
+
+export interface SetApiOriginMessage {
+  type: typeof SET_API_ORIGIN;
+  origin: string | null;
+}
+
+export interface ApiOriginSetMessage {
+  type: typeof API_ORIGIN_SET;
+}

@@ -1,10 +1,14 @@
 import { Injectable, InjectionToken, inject, signal } from '@angular/core';
 import { ToastService } from '../toast/toast.service';
 import {
+  API_ORIGIN_SET,
+  ApiOriginSetMessage,
   CHECK_STATIC_FILES,
   CheckStaticFilesMessage,
   REFRESH_STATIC_FILES,
   RefreshStaticFilesMessage,
+  SET_API_ORIGIN,
+  SetApiOriginMessage,
   STATIC_FILES_REFRESHED,
   STATIC_FILES_UPDATED,
   StaticFilesRefreshedMessage,
@@ -26,6 +30,9 @@ export const SERVICE_WORKER_URL = '/sw.js';
 
 /** How long to wait for the worker to download the static files again. */
 export const REFRESH_TIMEOUT_MS = 120_000;
+
+/** How long to wait for the worker to store the API origin. */
+export const SET_API_ORIGIN_TIMEOUT_MS = 5_000;
 
 export type StaticFilesRefreshResult =
   /** The worker downloaded the static files again. */
@@ -89,7 +96,13 @@ export class ServiceWorkerService {
       return { status: 'unavailable' };
     }
 
-    const reply = await this.request(worker, timeoutMs);
+    const message: RefreshStaticFilesMessage = { type: REFRESH_STATIC_FILES };
+    const reply = await this.request<StaticFilesRefreshedMessage>(
+      worker,
+      message,
+      STATIC_FILES_REFRESHED,
+      timeoutMs,
+    );
     if (!reply) {
       return { status: 'failed', error: 'The service worker did not respond.' };
     }
@@ -98,26 +111,51 @@ export class ServiceWorkerService {
       : { status: 'failed', error: reply.error ?? 'Unknown error' };
   }
 
-  /** Sends a refresh request on a dedicated channel; resolves to null on timeout. */
-  private request(
+  /**
+   * Tells the worker which origin to send API requests to (null for the app's own origin).
+   * Resolves to true once the worker stored it, or false when no worker is active or it did not
+   * answer in time.
+   */
+  async setApiOrigin(
+    origin: string | null,
+    timeoutMs = SET_API_ORIGIN_TIMEOUT_MS,
+  ): Promise<boolean> {
+    const registration = await this.container?.getRegistration().catch(() => undefined);
+    const worker = registration?.active;
+    if (!worker) {
+      return false;
+    }
+    const message: SetApiOriginMessage = { type: SET_API_ORIGIN, origin };
+    const reply = await this.request<ApiOriginSetMessage>(
+      worker,
+      message,
+      API_ORIGIN_SET,
+      timeoutMs,
+    );
+    return reply !== null;
+  }
+
+  /** Sends a request on a dedicated channel; resolves to null on timeout. */
+  private request<T extends { type: string }>(
     worker: ServiceWorker,
+    message: { type: string },
+    replyType: T['type'],
     timeoutMs: number,
-  ): Promise<StaticFilesRefreshedMessage | null> {
+  ): Promise<T | null> {
     return new Promise((resolve) => {
       const channel = new MessageChannel();
       const timer = setTimeout(() => finish(null), timeoutMs);
-      const finish = (message: StaticFilesRefreshedMessage | null) => {
+      const finish = (reply: T | null) => {
         clearTimeout(timer);
         channel.port1.close();
-        resolve(message);
+        resolve(reply);
       };
       channel.port1.onmessage = (event: MessageEvent) => {
-        const data = event.data as StaticFilesRefreshedMessage | null;
-        if (data?.type === STATIC_FILES_REFRESHED) {
+        const data = event.data as T | null;
+        if (data?.type === replyType) {
           finish(data);
         }
       };
-      const message: RefreshStaticFilesMessage = { type: REFRESH_STATIC_FILES };
       worker.postMessage(message, [channel.port2]);
     });
   }

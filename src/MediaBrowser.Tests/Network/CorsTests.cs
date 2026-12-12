@@ -110,6 +110,37 @@ public class CorsTests
             .ShouldBeFalse("No origin should be allowed when cors:allowedOrigins is empty.");
     }
 
+    [Test(Description = "Test that the origins API requires authentication and returns the configured origins.")]
+    public async Task GetOriginsTest()
+    {
+        await using var factory = CreateFactory($"{_allowedOrigin},{_secondAllowedOrigin}");
+        await factory.StartServerAsync();
+        using var client = factory.CreateClient();
+        var corsClient = new CorsClient(client);
+
+        var anonymousResponse = await corsClient.GetOrigins();
+        anonymousResponse.StatusCode.ShouldBe(HttpStatusCode.Unauthorized, "The origins API should require authentication.");
+
+        client.DefaultRequestHeaders.Authorization = new("Bearer", factory.GetJwtForTestUser());
+        var response = await corsClient.GetOrigins();
+        await response.EnsureSuccessStatusCode();
+        response.Content.ShouldNotBeNull()
+            .ShouldBe([_allowedOrigin, _secondAllowedOrigin], "The configured origins should be returned in order.");
+    }
+
+    [Test(Description = "Test that the origins API returns an empty list when CORS is not configured.")]
+    public async Task GetOriginsNotConfiguredTest()
+    {
+        await using var factory = CreateFactory(null);
+        await factory.StartServerAsync();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", factory.GetJwtForTestUser());
+
+        var response = await new CorsClient(client).GetOrigins();
+        await response.EnsureSuccessStatusCode();
+        response.Content.ShouldNotBeNull().ShouldBeEmpty("No origins should be returned when cors:allowedOrigins is empty.");
+    }
+
     [Test(Description = "Test that origins can be provided as a configuration array.")]
     public void ArrayConfigurationTest()
     {

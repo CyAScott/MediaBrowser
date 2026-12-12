@@ -2,8 +2,10 @@ import { TestBed } from '@angular/core/testing';
 import { SERVICE_WORKER_CONTAINER, ServiceWorkerService } from './service-worker.service';
 import { ToastService } from '../toast/toast.service';
 import {
+  API_ORIGIN_SET,
   CHECK_STATIC_FILES,
   REFRESH_STATIC_FILES,
+  SET_API_ORIGIN,
   STATIC_FILES_REFRESHED,
   STATIC_FILES_UPDATED,
 } from '../../service-worker/messages';
@@ -143,6 +145,50 @@ describe('ServiceWorkerService', () => {
       const result = await service.refreshStaticFiles(10);
 
       expect(result.status).toBe('failed');
+    });
+  });
+
+  describe('setApiOrigin', () => {
+    function fakeContainer(reply: unknown | undefined, active = true) {
+      const worker = {
+        postMessage: vi.fn((message: unknown, transfer: MessagePort[]) => {
+          if (reply !== undefined) {
+            transfer[0].postMessage(reply);
+          }
+        }),
+      };
+      const container = {
+        getRegistration: vi.fn().mockResolvedValue({ active: active ? worker : null }),
+      };
+      return { worker, container };
+    }
+
+    it('is false when service workers are not supported', async () => {
+      const { service } = setup(null);
+      await expect(service.setApiOrigin('https://api.example.com')).resolves.toBe(false);
+    });
+
+    it('is false when no worker is active', async () => {
+      const fake = fakeContainer({ type: API_ORIGIN_SET }, false);
+      const { service } = setup(fake.container as unknown as ServiceWorkerContainer);
+      await expect(service.setApiOrigin('https://api.example.com')).resolves.toBe(false);
+    });
+
+    it('sends the origin to the worker and waits for it to be stored', async () => {
+      const fake = fakeContainer({ type: API_ORIGIN_SET });
+      const { service } = setup(fake.container as unknown as ServiceWorkerContainer);
+
+      await expect(service.setApiOrigin('https://api.example.com')).resolves.toBe(true);
+      expect(fake.worker.postMessage).toHaveBeenCalledWith(
+        { type: SET_API_ORIGIN, origin: 'https://api.example.com' },
+        [expect.any(MessagePort)],
+      );
+    });
+
+    it('is false when the worker does not answer in time', async () => {
+      const fake = fakeContainer(undefined);
+      const { service } = setup(fake.container as unknown as ServiceWorkerContainer);
+      await expect(service.setApiOrigin(null, 10)).resolves.toBe(false);
     });
   });
 });

@@ -1,10 +1,11 @@
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { NavigationTabsComponent } from './navigation-tabs';
 import { UsersService } from '../services/users.service';
 import { DownloadService } from '../services/download.service';
+import { ApiOriginService } from '../services/api-origin.service';
 import { SearchQueryParams } from '../search/search-query-params';
 
 describe('NavigationTabsComponent', () => {
@@ -24,8 +25,13 @@ describe('NavigationTabsComponent', () => {
     clear: vi.fn(async () => undefined)
   };
 
+  const apiOriginServiceMock = {
+    clear: vi.fn(async () => undefined)
+  };
+
   beforeEach(() => {
     downloadServiceMock.clear.mockClear();
+    apiOriginServiceMock.clear.mockClear();
     routerMock.url = '/search';
     routerMock.navigate.mockReset();
     usersServiceMock.logout.mockClear();
@@ -36,7 +42,8 @@ describe('NavigationTabsComponent', () => {
       providers: [
         { provide: Router, useValue: routerMock },
         { provide: UsersService, useValue: usersServiceMock },
-        { provide: DownloadService, useValue: downloadServiceMock }
+        { provide: DownloadService, useValue: downloadServiceMock },
+        { provide: ApiOriginService, useValue: apiOriginServiceMock }
       ]
     });
 
@@ -51,7 +58,8 @@ describe('NavigationTabsComponent', () => {
       providers: [
         provideRouter([]),
         { provide: UsersService, useValue: usersServiceMock },
-        { provide: DownloadService, useValue: downloadServiceMock }
+        { provide: DownloadService, useValue: downloadServiceMock },
+        { provide: ApiOriginService, useValue: apiOriginServiceMock }
       ]
     });
     const fixture = TestBed.createComponent(NavigationTabsComponent);
@@ -91,6 +99,22 @@ describe('NavigationTabsComponent', () => {
 
     expect(usersServiceMock.logout).toHaveBeenCalledTimes(1);
     expect(routerMock.navigate).toHaveBeenCalledWith(['/login']);
+  });
+
+  it('clears the selected API domain after logging out', async () => {
+    await component.logout();
+
+    expect(apiOriginServiceMock.clear).toHaveBeenCalledTimes(1);
+    expect(usersServiceMock.logout.mock.invocationCallOrder[0])
+      .toBeLessThan(apiOriginServiceMock.clear.mock.invocationCallOrder[0]);
+  });
+
+  it('clears the selected API domain even when the logout request fails', async () => {
+    usersServiceMock.logout.mockReturnValueOnce(throwError(() => new Error('offline')));
+
+    await expect(component.logout()).rejects.toThrow('offline');
+
+    expect(apiOriginServiceMock.clear).toHaveBeenCalledTimes(1);
   });
 
   it('toggles a dropdown and keeps only one open at a time', () => {

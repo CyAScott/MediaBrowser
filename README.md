@@ -49,7 +49,7 @@ The best way to configure the service is through environment variables. Here are
 
 * `cookies__domain` (string) - optional domain for the authentication cookie. Set it to a parent domain (i.e. `example.com`) to share the cookie with all of its subdomains (i.e. `media.example.com` and `app.example.com`). The default is empty, which makes the cookie host-only.
 * `cookies__secure` (boolean) - set to true when the cookie should only be set to "secure" (meaning https only cookie). The default is true.
-* `cors__allowedOrigins` (string) - comma separated list of origins allowed to call the API from browser JavaScript (i.e. `https://app.example.com,https://other.example.org`). Wildcard subdomains are supported (i.e. `https://*.example.com`). Credentials (cookies) are allowed for these origins. The default is empty, which disables cross-origin requests.
+* `cors__allowedOrigins` (string) - comma separated list of origins allowed to call the API from browser JavaScript (i.e. `https://app.example.com,https://other.example.org`). Wildcard subdomains are supported (i.e. `https://*.example.com`). Credentials (cookies) are allowed for these origins. The default is empty, which disables cross-origin requests. These origins are also offered in the About page's server selector (see [Switching servers](#switching-servers-remote-and-local-instances)).
 * `db__migrateOnBoot` (boolean) - set to true to automatically update the DB schema on boot. The default is true.
 * `db__type` (enum / string) - the type of DB: `mySql`, `postgres`, `sqlite`, and `sqlServer`. The default is `sqlite`.
 * `db__mySqlConnectionString` (string) - required if `db__type` is `mySql`.
@@ -102,6 +102,27 @@ iOS devices will not play some videos: files with the `moov` atom at the end, fi
   * `GET /api/media/{id}/reencode` - the status: `state` (`Running`, `Succeeded`, `Failed`), `progress` (0 to 1), `newMediaId` (once it succeeded), `error`, `startedOn`, `completedOn`, `expiresOn`. `404` if there is no re-encode for the media, or its status expired.
   * `POST /api/import/file/{name}/reencode` - start re-encoding a file in the import directory (`202 Accepted` with the status, which has `fileName` instead of `mediaId`). If one is already running for the file, its status is returned. `404` if the file is not in the import directory; `406` for images and audio; `409` if `<name>-re-encoded.mp4` already exists. While it runs, `POST /api/import/file/{name}` (import) returns `409`.
   * `GET /api/import/file/{name}/reencode` - the status, as above, with `newFileName` instead of `newMediaId` once it succeeded. `GET /api/import/files` also includes each file's status as `reencode` while it is kept.
+
+## Switching servers (remote and local instances)
+
+The app can send its API requests to a different MediaBrowser server than the one it was loaded from. For example, you can open the app from a remote instance at `https://media.example.com` and, when you are at home, switch to a local instance at `https://home.example.com` to stream over the local network.
+
+* **Selecting a server** - the **About** page has an **API domain** dropdown. It lists *Current host* (the server the app was loaded from) and every origin in `cors__allowedOrigins` (from `GET /api/cors/origins`, which requires sign-in). Wildcard entries such as `https://*.example.com` are not listed because they do not name a single server.
+* **How it works** - the selection is saved in the browser's local storage and handed to the service worker, which rewrites the app's `/api/...` requests (API calls, video and image streams, uploads and offline downloads) to the selected server. The app's static files still come from the current host. Without a selection, requests go to the current host. Opening an API URL directly (e.g. in a new tab) is not rewritten.
+* **Logging out** clears the selection, so the next sign-in uses the current host again.
+* **Requirements** - the service worker must be running (production build over HTTPS or `localhost`), and both servers must be configured to trust each other:
+  * **Same parent domain** - both servers must be subdomains of the same parent domain (e.g. `media.example.com` and `home.example.com` under `example.com`), and both must set `cookies__domain` to that parent domain (`example.com`). The auth cookie is `SameSite=Strict`, so the browser only sends it to servers on the same site; servers on unrelated domains (e.g. `example.com` and `example.org`) will not receive it and requests will fail with `401`.
+  * **Same scheme** - both servers must use HTTPS, or both HTTP. An app loaded over HTTPS cannot call an HTTP server (the browser blocks it as *mixed content*), and an HTTP app does not get a secure cookie that an HTTPS server requires (`cookies__secure`). In practice, give the local instance a certificate for its subdomain (e.g. via a local DNS entry and a Let's Encrypt DNS challenge) rather than using a bare IP address.
+  * **Allowed origins** - each server's `cors__allowedOrigins` must list the other server's origin, including the scheme and any non-default port. The rewritten requests come from the origin the app was loaded from, so the selected server must allow it.
+  * **Same JWT settings** - both servers must use the same `jwt__secretKey`, `jwt__issuer`, and `jwt__audience`, so a token issued by one is accepted by the other. The user's account must also exist on the selected server.
+
+Example configuration for both instances:
+
+```sh
+-e cookies__domain=example.com \
+-e cors__allowedOrigins=https://media.example.com,https://home.example.com \
+-e jwt__secretKey=<the same long random secret on both servers>
+```
 
 # TODO - Features
 
