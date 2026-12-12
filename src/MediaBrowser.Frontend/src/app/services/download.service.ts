@@ -2,7 +2,11 @@ import { computed, inject, Injectable, InjectionToken, OnDestroy, signal } from 
 import { ToastService } from '../toast/toast.service';
 import { MediaReadModel } from './media.service';
 import { SERVICE_WORKER_CONTAINER } from './service-worker.service';
-import { DownloadRecord, DownloadStore, IdbDownloadStore } from '../../service-worker/downloads-store';
+import {
+  DownloadRecord,
+  DownloadStore,
+  IdbDownloadStore,
+} from '../../service-worker/downloads-store';
 import { DOWNLOADS_CACHE_NAME, deleteDownload } from '../../service-worker/downloads';
 import {
   CLEAR_DOWNLOADS,
@@ -93,14 +97,27 @@ export class DownloadService implements OnDestroy {
     return this.inProgress().get(id);
   }
 
-  /** Reloads the list of downloads from IndexedDB. */
+  /**
+   * Reloads the list of downloads from IndexedDB. Interrupted downloads (e.g. the browser killed the
+   * service worker) are shown as in progress; the keep-alive pings make the worker resume them.
+   */
   async refresh(): Promise<void> {
     if (!this.store) {
       return;
     }
     try {
       const records = (await this.store.getAll()) as DownloadedMedia[];
-      this.downloads.set(records.sort((a, b) => b.downloadedOn.localeCompare(a.downloadedOn)));
+      const completed = records.filter((r) => !r.pending);
+      this.downloads.set(completed.sort((a, b) => b.downloadedOn.localeCompare(a.downloadedOn)));
+      for (const record of records) {
+        if (record.pending && !this.inProgress().has(record.id)) {
+          this.setProgress({
+            media: record.media,
+            received: record.file?.size ?? 0,
+            total: record.file?.total ?? record.media.size,
+          });
+        }
+      }
     } catch (error) {
       console.warn('Failed to load downloads', error);
     }

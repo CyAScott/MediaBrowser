@@ -1,7 +1,7 @@
 // @vitest-environment node
 // Node provides the web streams (TransformStream) the service worker uses; jsdom does not.
 import { DownloadRecord, DownloadStore } from './downloads-store';
-import { downloadKey, MediaDownloads, rangeResponse } from './downloads';
+import { chunkedResponse, chunkKey, downloadKey, MediaDownloads, rangeResponse } from './downloads';
 import {
   DOWNLOAD_COMPLETE,
   DOWNLOAD_FAILED,
@@ -47,6 +47,21 @@ class MemoryCache {
   }
 }
 
+/** A response body that sends `text` and then fails like a dropped connection. */
+function brokenBody(text: string): ReadableStream<Uint8Array> {
+  let sent = false;
+  return new ReadableStream({
+    pull(controller) {
+      if (sent) {
+        controller.error(new TypeError('network connection was lost'));
+      } else {
+        sent = true;
+        controller.enqueue(new TextEncoder().encode(text));
+      }
+    },
+  });
+}
+
 function media(overrides: Partial<DownloadableMedia> = {}): DownloadableMedia & { title: string } {
   return {
     id: ID,
@@ -57,7 +72,7 @@ function media(overrides: Partial<DownloadableMedia> = {}): DownloadableMedia & 
   };
 }
 
-function setup() {
+function setup(chunkSize = 4) {
   const store = new MemoryStore();
   let cache = new MemoryCache();
   const files = new Map<string, string>();
@@ -66,11 +81,24 @@ function setup() {
     init?.signal?.throwIfAborted();
     const url = new URL(input instanceof Request ? input.url : input.toString());
     const body = files.get(url.pathname);
-    return body === undefined
-      ? new Response('missing', { status: 404 })
-      : new Response(body, {
-          headers: { 'Content-Type': 'video/mp4', 'Content-Length': String(body.length) },
-        });
+    if (body === undefined) {
+      return new Response('missing', { status: 404 });
+    }
+    const start = Number(/^bytes=(\d+)-$/.exec(new Headers(init?.headers).get('Range') ?? '')?.[1]);
+    if (start > 0) {
+      const part = body.slice(start);
+      return new Response(part, {
+        status: 206,
+        headers: {
+          'Content-Type': 'video/mp4',
+          'Content-Length': String(part.length),
+          'Content-Range': `bytes ${start}-${body.length - 1}/${body.length}`,
+        },
+      });
+    }
+    return new Response(body, {
+      headers: { 'Content-Type': 'video/mp4', 'Content-Length': String(body.length) },
+    });
   });
   const downloads = new MediaDownloads({
     fetch,
@@ -83,6 +111,8 @@ function setup() {
     notify: (message) => messages.push(message),
     scope: SCOPE,
     now: () => 0,
+    retryDelayMs: 0,
+    chunkSize,
   });
   return { store, cache: () => cache, files, messages, fetch, downloads };
 }
@@ -132,8 +162,57 @@ describe('rangeResponse', () => {
   });
 });
 
+describe('chunkedResponse', () => {
+  const file = {
+    key: `${SCOPE}api/media/${ID}/file`,
+    contentType: 'video/mp4',
+    chunkSize: 4,
+    size: 10,
+  };
+  async function cache() {
+    const memory = new MemoryCache();
+    for (const [index, text] of ['0123', '4567', '89'].entries()) {
+      await memory.put(chunkKey(file, index), new Response(text));
+    }
+    return memory as unknown as Cache;
+  }
+
+  it('streams the whole file from its chunks', async () => {
+    const response = chunkedResponse(await cache(), file, null);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Content-Length')).toBe('10');
+    expect(response.headers.get('Content-Type')).toBe('video/mp4');
+    expect(await response.text()).toBe('0123456789');
+  });
+
+  it('serves byte ranges that span chunks', async () => {
+    const response = chunkedResponse(await cache(), file, 'bytes=3-8');
+    expect(response.status).toBe(206);
+    expect(response.headers.get('Content-Range')).toBe('bytes 3-8/10');
+    expect(response.headers.get('Content-Length')).toBe('6');
+    expect(await response.text()).toBe('345678');
+    expect(await chunkedResponse(await cache(), file, 'bytes=-3').text()).toBe('789');
+    expect(chunkedResponse(await cache(), file, 'bytes=10-').status).toBe(416);
+  });
+
+  it('only reads the chunks the range covers', async () => {
+    const memory = await cache();
+    const match = vi.spyOn(memory, 'match');
+    await chunkedResponse(memory, file, 'bytes=8-9').text();
+    expect(match.mock.calls.map(([key]) => key)).toEqual([chunkKey(file, 2)]);
+  });
+
+  it('fails the body when a chunk is missing', async () => {
+    const memory = await cache();
+    await memory.delete(chunkKey(file, 1));
+    await expect(chunkedResponse(memory, file, null).text()).rejects.toThrow(/missing/);
+  });
+});
+
 describe('MediaDownloads', () => {
-  it('caches the media file and thumbnail, then stores the full media record', async () => {
+  const fileKey = downloadKey(`/api/Media/${ID}/file`, SCOPE);
+
+  it('caches the media file in chunks and the thumbnail, then stores the media record', async () => {
     const t = setup();
     t.files.set(`/api/Media/${ID}/file`, 'video-bytes');
     t.files.set(`/api/Media/${ID}/file/thumbnail`, 'jpg');
@@ -142,11 +221,12 @@ describe('MediaDownloads', () => {
 
     const record = t.store.records.get(ID);
     expect(record?.media).toEqual(media());
+    expect(record?.pending).toBeUndefined();
     expect(record?.size).toBe('video-bytes'.length);
-    expect(record?.keys).toEqual([
-      downloadKey(`/api/Media/${ID}/file`, SCOPE),
-      downloadKey(`/api/Media/${ID}/file/thumbnail`, SCOPE),
-    ]);
+    expect(record?.file).toMatchObject({ key: fileKey, size: 11, total: 11, chunkSize: 4 });
+    expect(record?.keys).toEqual([downloadKey(`/api/Media/${ID}/file/thumbnail`, SCOPE)]);
+    const chunks = [0, 1, 2].map((i) => t.cache().entries.get(chunkKey({ key: fileKey }, i)));
+    expect(await Promise.all(chunks.map((c) => c?.text()))).toEqual(['vide', 'o-by', 'tes']);
     expect(t.messages.at(-1)).toEqual({ type: DOWNLOAD_COMPLETE, id: ID });
     const progress = t.messages.filter((m) => m.type === DOWNLOAD_PROGRESS);
     expect(progress.at(-1)).toMatchObject({ received: 11, total: 11 });
@@ -158,7 +238,110 @@ describe('MediaDownloads', () => {
 
     await t.downloads.download(media());
 
-    expect(t.store.records.get(ID)?.keys).toEqual([downloadKey(`/api/Media/${ID}/file`, SCOPE)]);
+    expect(t.store.records.get(ID)?.keys).toEqual([]);
+    expect(t.store.records.get(ID)?.pending).toBeUndefined();
+  });
+
+  it('records the download as pending before fetching, so it can resume', async () => {
+    const t = setup();
+    t.files.set(`/api/Media/${ID}/file`, 'video-bytes');
+    const puts: (boolean | undefined)[] = [];
+    const put = t.store.put.bind(t.store);
+    t.store.put = async (record) => {
+      puts.push(record.pending);
+      await put(structuredClone(record));
+    };
+
+    await t.downloads.download(media({ thumbnailUrl: null }));
+
+    // Once up front, once per stored chunk, then the completed record.
+    expect(puts).toEqual([true, true, true, true, undefined]);
+  });
+
+  it('resumes from the last stored chunk when the connection drops', async () => {
+    const t = setup();
+    t.files.set(`/api/Media/${ID}/file`, '0123456789');
+    t.fetch.mockImplementationOnce(
+      async () =>
+        new Response(brokenBody('012345'), { headers: { 'Content-Length': '10', ETag: '"v1"' } }),
+    );
+
+    await t.downloads.download(media({ thumbnailUrl: null }));
+
+    const resumed = new Headers(t.fetch.mock.calls[1][1]?.headers);
+    expect(resumed.get('Range')).toBe('bytes=4-');
+    expect(resumed.get('If-Range')).toBe('"v1"');
+    expect(t.store.records.get(ID)?.file?.size).toBe(10);
+    const response = await t.downloads.respond(new Request(`${SCOPE}api/media/${ID}/file`));
+    expect(await response?.text()).toBe('0123456789');
+  });
+
+  it('starts over when the server answers a resumed request with the whole file', async () => {
+    const t = setup();
+    t.files.set(`/api/Media/${ID}/file`, 'abcdefghij');
+    t.fetch
+      .mockImplementationOnce(
+        async () => new Response(brokenBody('012345'), { headers: { 'Content-Length': '10' } }),
+      )
+      .mockImplementationOnce(async () => new Response('ABCDEFGHIJ'));
+
+    await t.downloads.download(media({ thumbnailUrl: null }));
+
+    const response = await t.downloads.respond(new Request(`${SCOPE}api/media/${ID}/file`));
+    expect(await response?.text()).toBe('ABCDEFGHIJ');
+  });
+
+  it('fails after repeated network errors without progress and removes the partial download', async () => {
+    const t = setup();
+    t.files.set(`/api/Media/${ID}/file`, 'video');
+    t.fetch.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    await t.downloads.download(media({ thumbnailUrl: null }));
+
+    expect(t.fetch).toHaveBeenCalledTimes(5);
+    expect(t.store.records.size).toBe(0);
+    expect(t.messages.at(-1)).toMatchObject({ type: DOWNLOAD_FAILED, id: ID });
+  });
+
+  it('resumes interrupted downloads recorded as pending', async () => {
+    const t = setup();
+    t.files.set(`/api/Media/${ID}/file`, '0123456789');
+    const file = { key: fileKey, contentType: 'video/mp4', chunkSize: 4, size: 4, total: 10 };
+    await t.cache().put(chunkKey(file, 0), new Response('0123'));
+    t.store.records.set(ID, {
+      id: ID,
+      media: media({ thumbnailUrl: null }),
+      keys: [],
+      file,
+      pending: true,
+      size: 4,
+      downloadedOn: '',
+    });
+
+    await t.downloads.resumePending();
+
+    expect(new Headers(t.fetch.mock.calls[0][1]?.headers).get('Range')).toBe('bytes=4-');
+    expect(t.store.records.get(ID)?.pending).toBeUndefined();
+    expect(t.messages.at(-1)).toEqual({ type: DOWNLOAD_COMPLETE, id: ID });
+    const response = await t.downloads.respond(new Request(`${SCOPE}api/media/${ID}/file`));
+    expect(await response?.text()).toBe('0123456789');
+  });
+
+  it('does not serve a download that is still pending', async () => {
+    const t = setup();
+    const file = { key: fileKey, contentType: 'video/mp4', chunkSize: 4, size: 4 };
+    await t.cache().put(chunkKey(file, 0), new Response('0123'));
+    t.store.records.set(ID, {
+      id: ID,
+      media: media(),
+      keys: [],
+      file,
+      pending: true,
+      size: 4,
+      downloadedOn: '',
+    });
+
+    expect(await t.downloads.respond(new Request(`${SCOPE}api/media/${ID}/file`))).toBeNull();
   });
 
   it('reports a failure and stores nothing when the media file cannot be downloaded', async () => {
@@ -184,11 +367,11 @@ describe('MediaDownloads', () => {
     expect(await full?.text()).toBe('0123456789');
     expect(partial?.status).toBe(206);
     expect(await partial?.text()).toBe('0123');
+    const thumbnail = await t.downloads.respond(new Request(`${SCOPE}api/media/${ID}/file/x`));
+    expect(thumbnail).toBeNull();
     expect(await t.downloads.respond(new Request(`${SCOPE}api/media/other/file`))).toBeNull();
     expect(t.downloads.handles(new Request(`${SCOPE}api/media/search`))).toBe(false);
-    expect(t.downloads.handles(new Request(`https://other.test/api/media/${ID}/file`))).toBe(
-      false,
-    );
+    expect(t.downloads.handles(new Request(`https://other.test/api/media/${ID}/file`))).toBe(false);
   });
 
   it('removes a download and its cached files', async () => {

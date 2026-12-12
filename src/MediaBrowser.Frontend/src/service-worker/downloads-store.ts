@@ -7,12 +7,37 @@ const DB_VERSION = 1;
 /** id -> DownloadRecord */
 const DOWNLOADS = 'downloads';
 
+/**
+ * A media file stored as fixed-size chunks, one Cache Storage entry each. Storing a large file as a
+ * single entry makes WebKit buffer the whole body in memory, which gets the worker killed on iOS.
+ */
+export interface StoredFile {
+  /** Cache key the file is requested with (see `downloadKey`); chunk keys derive from it. */
+  key: string;
+  contentType: string;
+  /** Bytes per chunk; every chunk but the last has this size. */
+  chunkSize: number;
+  /** Bytes stored so far: the file size once the download is complete. */
+  size: number;
+  /** Size of the whole file, once the server has reported it. */
+  total?: number;
+  /** ETag or Last-Modified of the file, sent as If-Range so a resumed download notices changes. */
+  validator?: string;
+}
+
 export interface DownloadRecord<T extends DownloadableMedia = DownloadableMedia> {
   id: string;
   /** The full media record (title, description, cast, ... as in the NFO) at download time. */
   media: T;
-  /** Cache keys of the files stored for this download (media file and thumbnail). */
+  /** Cache keys of the files stored whole (the thumbnail). */
   keys: string[];
+  /** The chunked media file. */
+  file?: StoredFile;
+  /**
+   * True while the media file is still downloading. The record is written before the first chunk
+   * and after every chunk, so a download interrupted by the worker being killed can resume.
+   */
+  pending?: boolean;
   /** Bytes stored in the cache. */
   size: number;
   downloadedOn: string;

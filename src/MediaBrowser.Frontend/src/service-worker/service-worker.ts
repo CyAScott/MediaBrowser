@@ -10,6 +10,7 @@ import {
   DownloadMediaMessage,
   DownloadWorkerMessage,
   GET_DOWNLOAD_PROGRESS,
+  KEEP_ALIVE,
   REMOVE_DOWNLOAD,
   RemoveDownloadMessage,
   STATIC_FILES_UPDATED,
@@ -26,7 +27,9 @@ const staticCache = new StaticCache({
   scope: self.registration.scope,
 });
 
-async function broadcast(message: StaticFilesUpdatedMessage | DownloadWorkerMessage): Promise<void> {
+async function broadcast(
+  message: StaticFilesUpdatedMessage | DownloadWorkerMessage,
+): Promise<void> {
   for (const client of await self.clients.matchAll({ type: 'window' })) {
     client.postMessage(message);
   }
@@ -40,6 +43,14 @@ const downloads = new MediaDownloads({
   notify: (message) => void broadcast(message),
   scope: self.registration.scope,
 });
+
+async function resumeDownloads(): Promise<void> {
+  try {
+    await downloads.resumePending();
+  } catch (error) {
+    console.warn('Resuming downloads failed', error);
+  }
+}
 
 async function sync(): Promise<SyncResult | null> {
   try {
@@ -84,8 +95,13 @@ self.addEventListener('message', (event) => {
       break;
     case GET_DOWNLOAD_PROGRESS:
       downloads.progress().forEach((message) => event.source?.postMessage(message));
+      event.waitUntil(resumeDownloads());
       break;
-    // KEEP_ALIVE needs no handling: receiving any event resets the worker's idle timer.
+    case KEEP_ALIVE:
+      // Receiving the message resets the idle timer. If the browser killed the worker during a
+      // download, this message started a new one: pick the download up where it stopped.
+      event.waitUntil(resumeDownloads());
+      break;
   }
 });
 

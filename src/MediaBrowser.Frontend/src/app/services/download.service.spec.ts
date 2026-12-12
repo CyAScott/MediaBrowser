@@ -91,6 +91,20 @@ describe('DownloadService', () => {
     expect(service.isDownloaded('c')).toBe(false);
   });
 
+  it('shows interrupted downloads as in progress instead of downloaded', async () => {
+    const t = setup();
+    t.store.records.set('a', {
+      ...record('a', ''),
+      pending: true,
+      file: { key: 'k', contentType: 'video/mp4', chunkSize: 4, size: 50, total: 200 },
+    });
+
+    await t.service.refresh();
+
+    expect(t.service.isDownloaded('a')).toBe(false);
+    expect(t.service.progressOf('a')).toMatchObject({ received: 50, total: 200, percent: 25 });
+  });
+
   it('requests the progress of running downloads on start', () => {
     const t = setup();
     expect(t.controller.postMessage).toHaveBeenCalledWith({ type: GET_DOWNLOAD_PROGRESS });
