@@ -10,6 +10,25 @@ export interface StaticFilesUpdatedMessage {
   type: typeof STATIC_FILES_UPDATED;
 }
 
+/**
+ * Asks the worker to download every static file again. Sent with a MessagePort, on which the
+ * worker answers with a StaticFilesRefreshedMessage once it is done.
+ */
+export const REFRESH_STATIC_FILES = 'refresh-static-files';
+export const STATIC_FILES_REFRESHED = 'static-files-refreshed';
+
+export interface RefreshStaticFilesMessage {
+  type: typeof REFRESH_STATIC_FILES;
+}
+
+export interface StaticFilesRefreshedMessage {
+  type: typeof STATIC_FILES_REFRESHED;
+  ok: boolean;
+  /** Number of files downloaded, when the refresh succeeded. */
+  downloaded?: number;
+  error?: string;
+}
+
 // Offline downloads (see downloads.ts). App -> service worker:
 export const DOWNLOAD_MEDIA = 'download-media';
 export const REMOVE_DOWNLOAD = 'remove-download';

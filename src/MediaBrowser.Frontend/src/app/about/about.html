@@ -1,0 +1,33 @@
+<div class="about-container">
+  <div class="about-header">
+    <h2>About</h2>
+  </div>
+
+  <dl class="about-details">
+    <dt>Version</dt>
+    <dd class="version" [title]="version()?.informationalVersion ?? ''">
+      @switch (version()) {
+        @case (undefined) {
+          <i class="fa-solid fa-spinner fa-spin"></i>
+        }
+        @case (null) {
+          Unknown
+        }
+        @default {
+          {{ version()?.version }}
+        }
+      }
+    </dd>
+  </dl>
+
+  <div class="refresh-section">
+    <p>Download the latest app files and reload the page.</p>
+    <button type="button" class="refresh-btn" [disabled]="refreshing()" (click)="refresh()">
+      <i class="fa-solid fa-rotate" [class.fa-spin]="refreshing()"></i>
+      {{ refreshing() ? 'Refreshing...' : 'Refresh' }}
+    </button>
+    @if (error(); as message) {
+      <p class="refresh-error" role="alert">Refresh failed: {{ message }}</p>
+    }
+  </div>
+</div>

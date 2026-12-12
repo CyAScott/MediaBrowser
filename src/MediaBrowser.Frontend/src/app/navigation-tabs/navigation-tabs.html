@@ -1,13 +1,17 @@
 @if (usersService.isAuthenticated()) {
   <nav class="navigation-tabs">
-    <div class="tab-list">
-      <a 
+    <!-- Search sits apart from the other links: first in the sidebar, at the left edge on mobile. -->
+    <div class="tab-start">
+      <a
         [class.active]="isActiveRoute('/search')"
         [queryParams]="{ sort: defaultSort }"
         [routerLink]="['/search']"
-        class="tab-button">
+        class="tab-button"
+        title="Search">
         <span class="tab-icon"><i class="fa fa-film"></i></span>
       </a>
+    </div>
+    <div class="tab-list">
 
       <!-- Desktop metadata links -->
       <a 
@@ -49,14 +53,16 @@
       <!-- Mobile dropdown container -->
       <div class="dropdown-container mobile-only">
         <button 
-          (click)="toggleDropdown()"
+          type="button"
+          (click)="toggleDropdown('meta')"
           [class.active]="isMetaRouteActive()"
+          [attr.aria-expanded]="isDropdownOpen('meta')"
           class="tab-button dropdown-toggle"
           title="Browse metadata">
           <span class="tab-icon"><i class="fa-solid fa-circle-info"></i></span>
           <span class="dropdown-arrow"><i class="fa fa-chevron-down"></i></span>
         </button>
-        <div class="dropdown-menu" [class.show]="isDropdownOpen">
+        <div class="dropdown-menu" [class.show]="isDropdownOpen('meta')">
           <a 
             (click)="navigateToMeta('cast')"
             [routerLink]="['/meta/cast']"
@@ -94,33 +100,110 @@
           </a>
         </div>
       </div>
+      <!-- Desktop downloads and import links -->
       <a
         [class.active]="isActiveRoute('/downloads')"
         [routerLink]="['/downloads']"
-        class="tab-button"
+        class="tab-button desktop-only"
         title="Downloads">
         <span class="tab-icon"><i class="fa-solid fa-download"></i></span>
       </a>
-      <a 
+      <a
         [class.active]="isActiveRoute('/import')"
         [routerLink]="['/import']"
-        class="tab-button">
+        class="tab-button desktop-only"
+        title="Import">
         <span class="tab-icon"><i class="fa fa-upload"></i></span>
       </a>
+
+      <!-- Mobile downloads and import dropdown -->
+      <div class="dropdown-container mobile-only">
+        <button
+          type="button"
+          (click)="toggleDropdown('files')"
+          [class.active]="isFilesRouteActive()"
+          [attr.aria-expanded]="isDropdownOpen('files')"
+          class="tab-button dropdown-toggle"
+          title="Downloads and import">
+          <span class="tab-icon"><i class="fa-solid fa-download"></i></span>
+          <span class="dropdown-arrow"><i class="fa fa-chevron-down"></i></span>
+        </button>
+        <div class="dropdown-menu" [class.show]="isDropdownOpen('files')">
+          <a
+            (click)="closeDropdown()"
+            [routerLink]="['/downloads']"
+            class="dropdown-item"
+            title="Downloads">
+            <i class="fa-solid fa-download"></i> Downloads
+          </a>
+          <a
+            (click)="closeDropdown()"
+            [routerLink]="['/import']"
+            class="dropdown-item"
+            title="Import">
+            <i class="fa fa-upload"></i> Import
+          </a>
+        </div>
+      </div>
     </div>
     <div class="tab-footer">
-      <a 
+      <!-- Desktop about, user management and logout -->
+      <a
+        [class.active]="isActiveRoute('/about')"
+        [routerLink]="['/about']"
+        class="tab-button desktop-only"
+        title="About">
+        <span class="tab-icon"><i class="fa-solid fa-code-branch"></i></span>
+      </a>
+      <a
+        [class.active]="isActiveRoute('/user-management')"
         [routerLink]="['/user-management']"
-        class="tab-button"
+        class="tab-button desktop-only"
         title="User Management">
         <span class="tab-icon"><i class="fa-solid fa-users-gear"></i></span>
       </a>
-      <a 
+      <a
         (click)="logout()"
-        class="tab-button logout-button"
+        class="tab-button logout-button desktop-only"
         title="Logout">
         <span class="tab-icon"><i class="fa fa-sign-out"></i></span>
       </a>
+
+      <!-- Mobile about, user management and logout dropdown -->
+      <div class="dropdown-container mobile-only">
+        <button
+          type="button"
+          (click)="toggleDropdown('account')"
+          [class.active]="isAccountRouteActive()"
+          [attr.aria-expanded]="isDropdownOpen('account')"
+          class="tab-button dropdown-toggle"
+          title="Account">
+          <span class="tab-icon"><i class="fa-solid fa-user-gear"></i></span>
+          <span class="dropdown-arrow"><i class="fa fa-chevron-down"></i></span>
+        </button>
+        <div class="dropdown-menu align-end" [class.show]="isDropdownOpen('account')">
+          <a
+            (click)="closeDropdown()"
+            [routerLink]="['/about']"
+            class="dropdown-item"
+            title="About">
+            <i class="fa-solid fa-code-branch"></i> About
+          </a>
+          <a
+            (click)="closeDropdown()"
+            [routerLink]="['/user-management']"
+            class="dropdown-item"
+            title="User Management">
+            <i class="fa-solid fa-users-gear"></i> User Management
+          </a>
+          <a
+            (click)="logout()"
+            class="dropdown-item"
+            title="Logout">
+            <i class="fa fa-sign-out"></i> Logout
+          </a>
+        </div>
+      </div>
     </div>
   </nav>
 }

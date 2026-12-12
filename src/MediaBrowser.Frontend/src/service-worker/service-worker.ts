@@ -11,9 +11,12 @@ import {
   DownloadWorkerMessage,
   GET_DOWNLOAD_PROGRESS,
   KEEP_ALIVE,
+  REFRESH_STATIC_FILES,
   REMOVE_DOWNLOAD,
   RemoveDownloadMessage,
+  STATIC_FILES_REFRESHED,
   STATIC_FILES_UPDATED,
+  StaticFilesRefreshedMessage,
   StaticFilesUpdatedMessage,
 } from './messages';
 import { CACHE_NAME, StaticCache, SyncResult } from './static-cache';
@@ -61,6 +64,22 @@ async function sync(): Promise<SyncResult | null> {
   }
 }
 
+async function refresh(reply: MessagePort | undefined): Promise<void> {
+  let message: StaticFilesRefreshedMessage;
+  try {
+    const result = await staticCache.refresh();
+    message = {
+      type: STATIC_FILES_REFRESHED,
+      ok: true,
+      downloaded: result.status === 'updated' ? result.downloaded : 0,
+    };
+  } catch (error) {
+    console.warn('Static file refresh failed', error);
+    message = { type: STATIC_FILES_REFRESHED, ok: false, error: String(error) };
+  }
+  reply?.postMessage(message);
+}
+
 async function notifyUpdated(result: SyncResult | null): Promise<void> {
   if (result?.status !== 'updated' || result.firstSync) {
     return;
@@ -82,6 +101,9 @@ self.addEventListener('message', (event) => {
   switch (data?.type) {
     case CHECK_STATIC_FILES:
       event.waitUntil(sync().then(notifyUpdated));
+      break;
+    case REFRESH_STATIC_FILES:
+      event.waitUntil(refresh(event.ports[0]));
       break;
     case DOWNLOAD_MEDIA:
       // waitUntil keeps the worker alive for the whole download.

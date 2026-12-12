@@ -1,7 +1,12 @@
 import { TestBed } from '@angular/core/testing';
 import { SERVICE_WORKER_CONTAINER, ServiceWorkerService } from './service-worker.service';
 import { ToastService } from '../toast/toast.service';
-import { CHECK_STATIC_FILES, STATIC_FILES_UPDATED } from '../../service-worker/messages';
+import {
+  CHECK_STATIC_FILES,
+  REFRESH_STATIC_FILES,
+  STATIC_FILES_REFRESHED,
+  STATIC_FILES_UPDATED,
+} from '../../service-worker/messages';
 
 describe('ServiceWorkerService', () => {
   function setup(container: Partial<ServiceWorkerContainer> | null) {
@@ -66,5 +71,78 @@ describe('ServiceWorkerService', () => {
     await expect(service.register()).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  describe('refreshStaticFiles', () => {
+    /** A registration whose active worker answers refresh requests with `reply`. */
+    function fakeRegistration(reply: unknown | undefined) {
+      const active = {
+        postMessage: vi.fn((message: unknown, transfer: MessagePort[]) => {
+          if (reply !== undefined) {
+            transfer[0].postMessage(reply);
+          }
+        }),
+      };
+      const registration = { active, update: vi.fn().mockResolvedValue(undefined) };
+      const container = { getRegistration: vi.fn().mockResolvedValue(registration) };
+      return { active, registration, container };
+    }
+
+    it('is unavailable when service workers are not supported', async () => {
+      const { service } = setup(null);
+      await expect(service.refreshStaticFiles()).resolves.toEqual({ status: 'unavailable' });
+    });
+
+    it('is unavailable when no worker is registered', async () => {
+      const { service } = setup({
+        getRegistration: vi.fn().mockResolvedValue(undefined),
+      } as unknown as ServiceWorkerContainer);
+      await expect(service.refreshStaticFiles()).resolves.toEqual({ status: 'unavailable' });
+    });
+
+    it('checks for a new worker and asks the active worker to refresh the files', async () => {
+      const fake = fakeRegistration({ type: STATIC_FILES_REFRESHED, ok: true, downloaded: 7 });
+      const { service } = setup(fake.container as unknown as ServiceWorkerContainer);
+
+      const result = await service.refreshStaticFiles();
+
+      expect(fake.registration.update).toHaveBeenCalled();
+      expect(fake.active.postMessage).toHaveBeenCalledWith({ type: REFRESH_STATIC_FILES }, [
+        expect.any(MessagePort),
+      ]);
+      expect(result).toEqual({ status: 'refreshed', downloaded: 7 });
+    });
+
+    it('still refreshes when the worker update check fails', async () => {
+      const fake = fakeRegistration({ type: STATIC_FILES_REFRESHED, ok: true, downloaded: 1 });
+      fake.registration.update.mockRejectedValue(new Error('offline'));
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { service } = setup(fake.container as unknown as ServiceWorkerContainer);
+
+      await expect(service.refreshStaticFiles()).resolves.toEqual({
+        status: 'refreshed',
+        downloaded: 1,
+      });
+      warn.mockRestore();
+    });
+
+    it('reports a failure from the worker', async () => {
+      const fake = fakeRegistration({ type: STATIC_FILES_REFRESHED, ok: false, error: 'HTTP 500' });
+      const { service } = setup(fake.container as unknown as ServiceWorkerContainer);
+
+      await expect(service.refreshStaticFiles()).resolves.toEqual({
+        status: 'failed',
+        error: 'HTTP 500',
+      });
+    });
+
+    it('fails when the worker does not answer in time', async () => {
+      const fake = fakeRegistration(undefined);
+      const { service } = setup(fake.container as unknown as ServiceWorkerContainer);
+
+      const result = await service.refreshStaticFiles(10);
+
+      expect(result.status).toBe('failed');
+    });
   });
 });

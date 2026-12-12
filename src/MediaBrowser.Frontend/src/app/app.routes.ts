@@ -58,6 +58,11 @@ export const routes: Routes = [
     loadComponent: () => import('./user-management/user-management').then(m => m.UserManagementComponent),
     canActivate: [authGuard]
   },
+  {
+    path: 'about',
+    loadComponent: () => import('./about/about').then(m => m.AboutComponent),
+    canActivate: [authGuard]
+  },
   { 
     path: '**', 
     redirectTo: '/search?sort=' + SearchQueryParams.DEFAULT_SORT

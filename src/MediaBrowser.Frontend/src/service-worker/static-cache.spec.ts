@@ -229,6 +229,51 @@ describe('StaticCache', () => {
     expect(t.store.refCounts).toEqual(new Map([[B, 1]]));
   });
 
+  it('refresh re-downloads every file even when the manifest is unchanged', async () => {
+    const t = setup();
+    t.files.set('/index.html', 'index v1').set('/main.js', 'main');
+    t.publish(
+      [
+        [A, '/index.html'],
+        [B, '/main.js'],
+      ],
+      'v1',
+    );
+    await t.staticCache.sync();
+    // Simulate a stale cached copy that the manifest still lists under the same hash.
+    t.files.set('/index.html', 'index fresh');
+    t.fetch.mockClear();
+
+    const result = await t.staticCache.refresh();
+
+    expect(result).toEqual({ status: 'updated', firstSync: false, downloaded: 2, purged: 0 });
+    expect(new Headers(t.fetch.mock.calls[0][1]?.headers).get('If-Modified-Since')).toBeNull();
+    expect(await (await t.cache.match(t.staticCache.hashKey(A)))?.text()).toBe('index fresh');
+    expect(t.store.refCounts).toEqual(
+      new Map([
+        [A, 1],
+        [B, 1],
+      ]),
+    );
+  });
+
+  it('refresh waits for a running check and then downloads again', async () => {
+    const t = setup();
+    t.files.set('/main.js', 'main');
+    t.publish([[A, '/main.js']], 'v1');
+
+    const sync = t.staticCache.sync();
+    const refresh = t.staticCache.refresh();
+
+    expect(await sync).toEqual({ status: 'updated', firstSync: true, downloaded: 1, purged: 0 });
+    expect(await refresh).toEqual({
+      status: 'updated',
+      firstSync: false,
+      downloaded: 1,
+      purged: 0,
+    });
+  });
+
   it('commits nothing when a download fails so the next check retries', async () => {
     const t = setup();
     t.publish([[A, '/missing.js']], 'v1');

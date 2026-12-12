@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { Router } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { of } from 'rxjs';
 import { NavigationTabsComponent } from './navigation-tabs';
@@ -44,6 +44,34 @@ describe('NavigationTabsComponent', () => {
     component = fixture.componentInstance;
   });
 
+  it('renders desktop links and mobile dropdown links for downloads, import, about, users and logout', () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      imports: [NavigationTabsComponent],
+      providers: [
+        provideRouter([]),
+        { provide: UsersService, useValue: usersServiceMock },
+        { provide: DownloadService, useValue: downloadServiceMock }
+      ]
+    });
+    const fixture = TestBed.createComponent(NavigationTabsComponent);
+    fixture.detectChanges();
+
+    const element = fixture.nativeElement as HTMLElement;
+    for (const [title, href] of [
+      ['Downloads', '/downloads'],
+      ['Import', '/import'],
+      ['About', '/about'],
+      ['User Management', '/user-management'],
+    ]) {
+      expect(element.querySelector(`a.tab-button.desktop-only[title="${title}"]`)?.getAttribute('href')).toBe(href);
+      expect(element.querySelector(`.mobile-only a.dropdown-item[title="${title}"]`)?.getAttribute('href')).toBe(href);
+    }
+    expect(element.querySelector('a.tab-button.desktop-only[title="Logout"]')).toBeTruthy();
+    expect(element.querySelector('.mobile-only a.dropdown-item[title="Logout"]')).toBeTruthy();
+    expect(element.querySelectorAll('.mobile-only .dropdown-toggle').length).toBe(3);
+  });
+
   it('uses SearchComponent default sort', () => {
     expect(component.defaultSort).toBe(SearchQueryParams.DEFAULT_SORT);
   });
@@ -65,23 +93,35 @@ describe('NavigationTabsComponent', () => {
     expect(routerMock.navigate).toHaveBeenCalledWith(['/login']);
   });
 
-  it('toggles dropdown visibility', () => {
-    expect(component.isDropdownOpen).toBe(false);
+  it('toggles a dropdown and keeps only one open at a time', () => {
+    expect(component.openDropdown()).toBeNull();
 
-    component.toggleDropdown();
-    expect(component.isDropdownOpen).toBe(true);
+    component.toggleDropdown('meta');
+    expect(component.isDropdownOpen('meta')).toBe(true);
 
-    component.toggleDropdown();
-    expect(component.isDropdownOpen).toBe(false);
+    component.toggleDropdown('account');
+    expect(component.isDropdownOpen('meta')).toBe(false);
+    expect(component.isDropdownOpen('account')).toBe(true);
+
+    component.toggleDropdown('account');
+    expect(component.openDropdown()).toBeNull();
   });
 
   it('navigates to selected metadata section and closes dropdown', () => {
-    component.isDropdownOpen = true;
+    component.toggleDropdown('meta');
 
     component.navigateToMeta('genres');
 
-    expect(component.isDropdownOpen).toBe(false);
+    expect(component.openDropdown()).toBeNull();
     expect(routerMock.navigate).toHaveBeenCalledWith(['/meta/genres']);
+  });
+
+  it('closes the dropdown when logging out', async () => {
+    component.toggleDropdown('account');
+
+    await component.logout();
+
+    expect(component.openDropdown()).toBeNull();
   });
 
   it('detects metadata route activity based on /meta/ prefix', () => {
@@ -92,17 +132,35 @@ describe('NavigationTabsComponent', () => {
     expect(component.isMetaRouteActive()).toBe(false);
   });
 
+  it('detects downloads and import route activity', () => {
+    routerMock.url = '/downloads';
+    expect(component.isFilesRouteActive()).toBe(true);
+    routerMock.url = '/import/movie.mp4';
+    expect(component.isFilesRouteActive()).toBe(true);
+    routerMock.url = '/search';
+    expect(component.isFilesRouteActive()).toBe(false);
+  });
+
+  it('detects about and user management route activity', () => {
+    routerMock.url = '/about';
+    expect(component.isAccountRouteActive()).toBe(true);
+    routerMock.url = '/user-management';
+    expect(component.isAccountRouteActive()).toBe(true);
+    routerMock.url = '/downloads';
+    expect(component.isAccountRouteActive()).toBe(false);
+  });
+
   it('closes dropdown on outside document click', () => {
-    component.isDropdownOpen = true;
+    component.toggleDropdown('files');
 
     const outsideElement = document.createElement('div');
     component.onDocumentClick({ target: outsideElement } as unknown as Event);
 
-    expect(component.isDropdownOpen).toBe(false);
+    expect(component.openDropdown()).toBeNull();
   });
 
   it('keeps dropdown open when clicking inside dropdown container', () => {
-    component.isDropdownOpen = true;
+    component.toggleDropdown('files');
 
     const container = document.createElement('div');
     container.className = 'dropdown-container';
@@ -112,6 +170,6 @@ describe('NavigationTabsComponent', () => {
 
     component.onDocumentClick({ target: insideElement } as unknown as Event);
 
-    expect(component.isDropdownOpen).toBe(true);
+    expect(component.isDropdownOpen('files')).toBe(true);
   });
 });
