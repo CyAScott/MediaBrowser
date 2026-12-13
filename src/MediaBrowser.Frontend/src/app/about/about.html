@@ -32,13 +32,14 @@
         [disabled]="savingOrigin()"
         (change)="selectOrigin($event)"
       >
-        <option value="" [selected]="!selectedOrigin()">
-          Current host ({{ currentOrigin }})
-        </option>
+        <option value="" [selected]="!selectedOrigin()">Current host ({{ currentOrigin }})</option>
         @for (origin of selectableOrigins(); track origin) {
           <option [value]="origin" [selected]="origin === selectedOrigin()">{{ origin }}</option>
         }
       </select>
+    }
+    @if (originError(); as message) {
+      <p class="origin-error" role="alert">{{ message }}</p>
     }
   </div>
 

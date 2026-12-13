@@ -9,7 +9,7 @@ import {
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { catchError, of } from 'rxjs';
-import { ApiOriginService } from '../services/api-origin.service';
+import { ApiOriginService, ApiOriginUnreachableError } from '../services/api-origin.service';
 import { CorsService } from '../services/cors.service';
 import { ServiceWorkerService } from '../services/service-worker.service';
 import { VersionReadModel, VersionService } from '../services/version.service';
@@ -64,11 +64,20 @@ export class AboutComponent {
   protected readonly refreshing = signal(false);
   protected readonly error = signal<string | null>(null);
 
+  protected readonly originError = signal<string | null>(null);
+
   async selectOrigin(event: Event): Promise<void> {
-    const value = (event.target as HTMLSelectElement).value;
+    const select = event.target as HTMLSelectElement;
     this.savingOrigin.set(true);
+    this.originError.set(null);
     try {
-      await this.apiOriginService.select(value || null);
+      await this.apiOriginService.select(select.value || null);
+    } catch (error) {
+      this.originError.set(
+        error instanceof ApiOriginUnreachableError ? error.message : String(error),
+      );
+      // The selection was kept: show it again.
+      select.value = this.selectedOrigin() ?? '';
     } finally {
       this.savingOrigin.set(false);
     }

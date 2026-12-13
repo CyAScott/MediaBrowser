@@ -5,7 +5,7 @@ import { AboutComponent, RELOAD_PAGE } from './about';
 import { VersionReadModel, VersionService } from '../services/version.service';
 import { ServiceWorkerService, StaticFilesRefreshResult } from '../services/service-worker.service';
 import { CorsService } from '../services/cors.service';
-import { ApiOriginService } from '../services/api-origin.service';
+import { ApiOriginService, ApiOriginUnreachableError } from '../services/api-origin.service';
 
 describe('AboutComponent', () => {
   const reload = vi.fn();
@@ -20,10 +20,7 @@ describe('AboutComponent', () => {
     select: vi.fn(async (origin: string | null) => apiOrigin.selected.set(origin)),
   };
 
-  function create(
-    version: Observable<VersionReadModel>,
-    origins: Observable<string[]> = of([]),
-  ) {
+  function create(version: Observable<VersionReadModel>, origins: Observable<string[]> = of([])) {
     TestBed.configureTestingModule({
       imports: [AboutComponent],
       providers: [
@@ -126,7 +123,10 @@ describe('AboutComponent', () => {
     });
 
     it('only offers the current host when the origins cannot be loaded', () => {
-      const fixture = create(VERSION, throwError(() => new Error('offline')));
+      const fixture = create(
+        VERSION,
+        throwError(() => new Error('offline')),
+      );
 
       expect(options(fixture)).toEqual(['']);
     });
@@ -150,6 +150,41 @@ describe('AboutComponent', () => {
       await fixture.whenStable();
 
       expect(apiOrigin.select).toHaveBeenCalledWith(null);
+    });
+
+    it('shows the error and the kept selection when the origin cannot be reached', async () => {
+      apiOrigin.select.mockRejectedValueOnce(
+        new ApiOriginUnreachableError('https://a.example.com', null),
+      );
+      const fixture = create(VERSION, of(['https://a.example.com']));
+
+      select(fixture).value = 'https://a.example.com';
+      select(fixture).dispatchEvent(new Event('change'));
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(element(fixture, '.origin-error')?.textContent).toContain(
+        'Could not reach https://a.example.com',
+      );
+      expect(select(fixture).value).toBe('');
+      expect(select(fixture).disabled).toBe(false);
+    });
+
+    it('clears the error after a successful selection', async () => {
+      apiOrigin.select.mockRejectedValueOnce(
+        new ApiOriginUnreachableError('https://a.example.com', 500),
+      );
+      const fixture = create(VERSION, of(['https://a.example.com']));
+      select(fixture).value = 'https://a.example.com';
+      select(fixture).dispatchEvent(new Event('change'));
+      await fixture.whenStable();
+
+      select(fixture).value = 'https://a.example.com';
+      select(fixture).dispatchEvent(new Event('change'));
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(element(fixture, '.origin-error')).toBeNull();
     });
   });
 });

@@ -98,3 +98,8 @@
   cursor: default;
   opacity: 0.6;
 }
+
+.origin-section .origin-error {
+  color: var(--danger2-bg);
+  margin: 0.75rem 0 0;
+}
