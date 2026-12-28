@@ -3,7 +3,7 @@
     <h2>Downloads</h2>
   </div>
 
-  <div class="meta-content">
+  <div class="meta-content" #content (scroll)="onScroll()">
     @if (!isEmpty()) {
       <div class="meta-grid">
         @for (progress of inProgress(); track progress.media.id) {

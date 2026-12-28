@@ -26,6 +26,7 @@ describe('DownloadsComponent', () => {
   };
 
   beforeEach(() => {
+    sessionStorage.removeItem(DownloadsComponent.SCROLL_KEY);
     downloads.set([]);
     inProgress.set(new Map());
     serviceMock.refresh.mockClear();
@@ -70,6 +71,43 @@ describe('DownloadsComponent', () => {
     await fixture.whenStable();
 
     expect(fixture.nativeElement.querySelector('.downloading').textContent).toContain('25%');
+  });
+
+  it('saves the scroll position', () => {
+    const fixture = TestBed.createComponent(DownloadsComponent);
+    fixture.detectChanges();
+    const content = fixture.nativeElement.querySelector('.meta-content') as HTMLElement;
+
+    content.scrollTop = 120;
+    content.dispatchEvent(new Event('scroll'));
+
+    expect(sessionStorage.getItem(DownloadsComponent.SCROLL_KEY)).toBe('120');
+  });
+
+  it('restores the scroll position once the refreshed downloads are rendered', async () => {
+    sessionStorage.setItem(DownloadsComponent.SCROLL_KEY, '120');
+    let finishRefresh!: () => void;
+    serviceMock.refresh.mockReturnValueOnce(
+      new Promise<undefined>((resolve) => (finishRefresh = () => resolve(undefined))),
+    );
+    const fixture = TestBed.createComponent(DownloadsComponent);
+    fixture.detectChanges();
+    const content = fixture.nativeElement.querySelector('.meta-content') as HTMLElement;
+    let cardsWhenScrolled = -1;
+    let scrollTop = 0;
+    Object.defineProperty(content, 'scrollTop', {
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+        cardsWhenScrolled = content.querySelectorAll('.result-card').length;
+      },
+    });
+
+    downloads.set([{ id: 'a', media: media('a'), keys: [], size: 1, downloadedOn: '' }]);
+    finishRefresh();
+
+    await vi.waitFor(() => expect(scrollTop).toBe(120));
+    expect(cardsWhenScrolled).toBe(1);
   });
 
   it('removes a download', async () => {

@@ -1,4 +1,15 @@
-import { ChangeDetectionStrategy, Component, computed, inject, OnInit } from '@angular/core';
+import {
+  afterNextRender,
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  DestroyRef,
+  ElementRef,
+  inject,
+  Injector,
+  OnInit,
+  viewChild,
+} from '@angular/core';
 import { RouterModule } from '@angular/router';
 import { DownloadService, DownloadedMedia, DownloadProgress } from '../services/download.service';
 import { PlayerNavigationState } from '../player/player';
@@ -11,7 +22,12 @@ import { PlayerNavigationState } from '../player/player';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class DownloadsComponent implements OnInit {
+  static readonly SCROLL_KEY = 'downloads-scroll-position';
+
   protected readonly downloadService = inject(DownloadService);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly injector = inject(Injector);
+  private readonly content = viewChild.required<ElementRef<HTMLElement>>('content');
 
   protected readonly downloads = this.downloadService.downloads;
   protected readonly inProgress = computed(() => [...this.downloadService.inProgress().values()]);
@@ -19,8 +35,23 @@ export class DownloadsComponent implements OnInit {
     () => this.downloads().length === 0 && this.inProgress().length === 0,
   );
 
-  ngOnInit(): void {
-    void this.downloadService.refresh();
+  async ngOnInit(): Promise<void> {
+    const scrollPosition = Number(sessionStorage.getItem(DownloadsComponent.SCROLL_KEY));
+    await this.downloadService.refresh();
+    if (scrollPosition > 0 && !this.destroyRef.destroyed) {
+      // The list must be rendered before it can be scrolled.
+      afterNextRender(
+        { write: () => (this.content().nativeElement.scrollTop = scrollPosition) },
+        { injector: this.injector },
+      );
+    }
+  }
+
+  onScroll(): void {
+    sessionStorage.setItem(
+      DownloadsComponent.SCROLL_KEY,
+      this.content().nativeElement.scrollTop.toString(),
+    );
   }
 
   playerState(download: DownloadedMedia): PlayerNavigationState {
