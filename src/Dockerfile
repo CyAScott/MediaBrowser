@@ -1,6 +1,8 @@
 # Multi-stage Dockerfile for MediaBrowser
 # Stage 1: Build the Angular frontend
-FROM node:20-alpine AS frontend-build
+# The output is platform-independent, so build it once on the native platform. Running
+# npm under QEMU emulation for arm64 can crash and hang the build.
+FROM --platform=$BUILDPLATFORM node:20-alpine AS frontend-build
 
 WORKDIR /app/frontend
 
